@@ -134,7 +134,7 @@ async function probeServerAiVision() {
     const j = await r.json();
     if (j && j.serverAiVision && j.serverAiVision.enabled) {
       serverAiAvailable = true;
-      serverAiProvider = j.serverAiVision.provider || 'gemini';
+      serverAiProvider = (j.serverAiVision.providers && j.serverAiVision.providers[0]) || j.serverAiVision.provider || 'gemini';
       if ((currentPage === 'add' && addTab === 'bill') || (currentPage === 'deduct' && deductTab === 'bill')) render();
     }
   } catch (e) {}

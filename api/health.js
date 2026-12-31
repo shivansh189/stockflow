@@ -10,7 +10,8 @@ export default function handler(req, res) {
   return res.status(200).json({
     status: 'ok',
     service: 'stockflow',
-    version: '44',
+    version: '48',
+    release: '2.1.0',
     timestamp: new Date().toISOString(),
     region: process.env.VERCEL_REGION || 'local',
     serverAiVision: {
