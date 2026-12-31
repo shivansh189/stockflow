@@ -302,7 +302,7 @@ html, body {
   gap: 8px;
 }
 
-.mobile-theme-btn { display: none; }
+.mobile-theme-btn { display: none !important; }
 
 .page { animation: fadein 0.14s ease; }
 @keyframes fadein { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
@@ -326,7 +326,7 @@ html, body {
     margin-bottom: 14px;
   }
   .topbar h1 { font-size: 19px; }
-  .mobile-theme-btn { display: inline-flex; }
+  .mobile-theme-btn { display: inline-flex !important; }
 
   .bottom-nav {
     position: fixed;
@@ -819,7 +819,7 @@ table.data tbody tr:hover { background: var(--surface-subtle); }
 .qty-meter { width: 88px; height: 3px; border-radius: 99px; background: var(--surface-hover); overflow: hidden; }
 .qty-meter-fill { height: 100%; border-radius: 99px; }
 
-.row-actions { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+.row-actions { display: flex; gap: 4px; align-items: center; flex-wrap: nowrap; white-space: nowrap; }
 
 /* ==========================================================================
    Forms, Tabs, Dropzones & Bill Modal

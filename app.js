@@ -550,7 +550,6 @@ function renderStock() {
       <button class="btn btn-sm" data-action="stock-export-csv" title="Export inventory to CSV"><span class="ic">${IC.download}</span> CSV</button>
       <button class="btn btn-sm" data-action="stock-export-xlsx" title="Export inventory to Excel">Excel</button>
       <button class="btn btn-sm" data-action="stock-template" title="Download sample CSV template">Template</button>
-      <button class="btn btn-sm btn-primary" data-action="product-new"><span class="ic">${IC.plus}</span> New Product</button>
     </div>
   </div>
   <div class="stock-controls">
