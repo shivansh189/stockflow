@@ -25,21 +25,70 @@ let stockSort = 'qty_asc';
 let stockStatusFilter = 'all';
 let stockCategoryFilter = 'all';
 const PAGE_TITLES = {
-  dashboard: ['Home', 'Your shop at a glance — tap ＋ for quick actions'],
-  stock: ['Stock', 'Organized by quantity, serial number & stock status'],
-  add: ['Add Stock', 'Upload a purchase bill or enter stock manually'],
-  deduct: ['Deduct Stock', 'Upload a sales/dispatch bill or remove stock manually'],
-  purchases: ['Purchases', 'Stock you bought from suppliers'],
-  billing: ['Bills (GST & Non-GST)', 'GST bills, non-GST bills & your personal bill format'],
-  returns: ['Sales Returns', 'Items customers brought back — refund given, resellable stock comes back'],
-  profit: ['📈 Profit Estimate', 'What each item earns you — cost vs selling price'],
-  serials: ['Serial Numbers', 'Track individual serial numbers'],
-  parties: ['Parties & Khata', 'Customers, suppliers, payments and who owes what'],
-  transactions: ['Transactions', 'Full history of stock movements with 1-click Undo'],
-  sync: ['☁️ Cloud Save', 'Optional cloud sync across your devices'],
-  settings: ['⚙️ Settings & AI OCR', 'Currency, low-stock threshold, AI Vision OCR & backups'],
-  more: ['More', 'All tools & features'],
+  dashboard: ['Overview', 'Inventory, sales & stock health at a glance'],
+  stock: ['Inventory', 'Organized by quantity, serial number & stock status'],
+  add: ['Add Stock', 'Upload a purchase bill or record incoming stock'],
+  deduct: ['Deduct Stock', 'Upload a sales/dispatch bill or deduct stock safely'],
+  purchases: ['Purchases', 'Supplier bills & purchase cost tracking'],
+  billing: ['Bills & GST', 'GST invoices, Non-GST bills & print formats'],
+  returns: ['Sales Returns', 'Customer returns, refunds & automatic restock'],
+  profit: ['Profit Report', 'Estimated margin from cost vs selling price'],
+  serials: ['Serial Numbers', 'Track individual unit serial numbers'],
+  parties: ['Parties & Khata', 'Customers, suppliers, balances & payments'],
+  transactions: ['Transactions', 'Complete audit log with one-click Undo'],
+  sync: ['Cloud Sync', 'Optional multi-device account synchronization'],
+  settings: ['Settings & AI OCR', 'Currency, alert thresholds, AI Vision & backups'],
+  more: ['All Tools', 'Shortcuts to every workspace module'],
 };
+
+const IC = {
+  search: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>',
+  plus: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>',
+  minus: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12h14"/></svg>',
+  upload: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>',
+  scan: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/></svg>',
+  camera: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>',
+  download: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>',
+  edit: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>',
+  trash: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>',
+  hash: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="4" x2="20" y1="9" y2="9"/><line x1="4" x2="20" y1="15" y2="15"/><line x1="10" x2="8" y1="3" y2="21"/><line x1="16" x2="14" y1="3" y2="21"/></svg>',
+  undo: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>',
+  alert: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>',
+  box: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>',
+  trend: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>',
+  receipt: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/></svg>',
+  sliders: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><circle cx="12" cy="4" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="14" cy="20" r="2"/></svg>',
+  cloud: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>',
+  sparkles: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg>',
+  moon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>',
+  sun: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>',
+  users: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+  ret: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>',
+  history: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>',
+};
+
+function applyTheme(t) {
+  const mode = t === 'dark' ? 'dark' : 'light';
+  try {
+    if (document.documentElement) document.documentElement.setAttribute('data-theme', mode);
+    localStorage.setItem('stockflow_theme', mode);
+  } catch (e) {}
+  const lbl = document.getElementById('theme-label');
+  const ic = document.getElementById('theme-ic');
+  if (lbl) lbl.textContent = mode === 'dark' ? 'Light appearance' : 'Dark appearance';
+  if (ic) ic.innerHTML = mode === 'dark' ? IC.sun : IC.moon;
+}
+function toggleTheme() {
+  const cur = (document.documentElement && document.documentElement.getAttribute('data-theme')) === 'dark' ? 'dark' : 'light';
+  applyTheme(cur === 'dark' ? 'light' : 'dark');
+}
+function updateSidebarBadges() {
+  const pill = document.getElementById('nav-low-pill');
+  if (!pill) return;
+  const lowCount = state.products.filter(p => (p.quantity || 0) <= (p.lowStockThreshold || 0)).length;
+  pill.textContent = String(lowCount);
+  pill.hidden = lowCount === 0;
+}
 
 function getCurrency() { return (state.settings && state.settings.currency) ? state.settings.currency : '₹'; }
 function getLowStockDefault() { const v = state.settings ? num(state.settings.lowStockDefault) : LOW_STOCK_DEFAULT; return v > 0 ? v : LOW_STOCK_DEFAULT; }
@@ -184,8 +233,10 @@ loadState();
 /* ---------------- navigation & render ---------------- */
 function setPage(page) {
   currentPage = page;
-  const NAV_ACTIVE = { dashboard: 'nav-dashboard', stock: 'nav-stock', billing: 'nav-billing', parties: 'nav-parties', more: 'nav-more' };
-  const target = NAV_ACTIVE[page] || 'nav-more';
+  const SIDE_ACT = 'nav-' + page;
+  document.querySelectorAll('.sidebar .nav-item').forEach(b => b.classList.toggle('active', b.dataset.action === SIDE_ACT));
+  const MOBILE_ACTIVE = { dashboard: 'nav-dashboard', stock: 'nav-stock', add: 'goto-add-bill', deduct: 'goto-add-bill', billing: 'nav-billing', more: 'nav-more' };
+  const target = MOBILE_ACTIVE[page] || 'nav-more';
   document.querySelectorAll('.bn-item').forEach(b => b.classList.toggle('active', b.dataset.action === target));
   const [title, sub] = PAGE_TITLES[page] || PAGE_TITLES.dashboard;
   document.getElementById('page-title').textContent = title;
@@ -196,6 +247,7 @@ function setPage(page) {
 
 function render() {
   closeQuickSheet();
+  updateSidebarBadges();
   const host = document.getElementById('page');
   let html = '';
   switch (currentPage) {
@@ -279,9 +331,16 @@ function quickActionsHtml() {
 }
 
 function renderDashboard() {
+  const totalSkus = state.products.length;
   const totalUnits = state.products.reduce((s, p) => s + (p.quantity || 0), 0);
   const stockValue = state.products.reduce((s, p) => s + (p.quantity || 0) * (p.unitPrice || 0), 0);
-  const lowStock = state.products.filter(p => (p.quantity || 0) <= (p.lowStockThreshold || 0));
+  const outStock = state.products.filter(p => (p.quantity || 0) <= 0);
+  const lowOnly = state.products.filter(p => (p.quantity || 0) > 0 && (p.quantity || 0) <= (p.lowStockThreshold || 0));
+  const lowStock = state.products
+    .filter(p => (p.quantity || 0) <= (p.lowStockThreshold || 0))
+    .sort((a, b) => (a.quantity || 0) - (b.quantity || 0));
+  const healthyCount = Math.max(0, totalSkus - outStock.length - lowOnly.length);
+
   const todayStr = new Date().toISOString().slice(0, 10);
   const monthStr = new Date().toISOString().slice(0, 7);
   const validInvoices = state.invoices.filter(i => i.status !== 'cancelled');
@@ -291,56 +350,126 @@ function renderDashboard() {
   const manualMonth = manualSales.filter(s => (s.date || '').slice(0, 7) === monthStr).reduce((s, x) => s + (x.amount || 0), 0);
   const todaySales = validInvoices.filter(i => (i.date || '').slice(0, 10) === todayStr).reduce((s, i) => s + i.total, 0) + manualToday;
   const monthSales = validInvoices.filter(i => (i.date || '').slice(0, 7) === monthStr).reduce((s, i) => s + i.total, 0) + manualMonth;
-  const monthPurchases = (state.purchases || []).filter(pu => (pu.date || '').slice(0, 7) === monthStr).reduce((s, pu) => s + (pu.total || 0), 0);
   const monthProfit = monthlyProfitEstimate(monthStr);
 
   const h = new Date().getHours();
-  const greet = h < 5 ? 'Working late?' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
-  const uname = cloudSessionEmail ? ' <strong>' + esc(cloudSessionEmail.split('@')[0].replace(/[._]/g, ' ')) + '</strong>' : '';
+  const greet = h < 5 ? 'Working late' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+  const uname = cloudSessionEmail ? ', ' + esc(cloudSessionEmail.split('@')[0].replace(/[._]/g, ' ')) : '';
+  const todayPretty = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
 
-  let html = `<div class="dash-greet"><h2>${greet}${uname}! 👋</h2><p class="muted">What's happening in your shop today</p></div>`;
+  // Category value breakdown
+  const catMap = {};
+  state.products.forEach(p => {
+    const c = p.category || 'General';
+    if (!catMap[c]) catMap[c] = { name: c, units: 0, value: 0 };
+    catMap[c].units += (p.quantity || 0);
+    catMap[c].value += (p.quantity || 0) * (p.unitPrice || 0);
+  });
+  const topCats = Object.values(catMap).sort((a, b) => b.value - a.value).slice(0, 5);
+  const maxCatVal = topCats.length ? Math.max(topCats[0].value, 1) : 1;
 
-  html += `<h3 class="section-title">⚡ Quick Actions <span class="muted" style="font-size:12px;font-weight:400">— one tap to start</span></h3>`;
-  html += quickActionsHtml();
-
-  html += `<h3 class="section-title" style="margin-top:20px">📊 Today's Numbers</h3>`;
-  html += `<div class="stat-mini">
-    <div class="card stat-card"><span class="stat-label">Today's Sales</span><span class="stat-value">${fmtMoney(todaySales)}</span></div>
-    <div class="card stat-card"><span class="stat-label">This Month's Sales</span><span class="stat-value">${fmtMoney(monthSales)}</span></div>
-    <div class="card stat-card"><span class="stat-label">Stock Value</span><span class="stat-value">${fmtMoney(stockValue)}</span><span class="muted" style="font-size:12px">${state.products.length} products · ${totalUnits} units</span></div>
-    <div class="card stat-card"><span class="stat-label">This Month's Profit</span><span class="stat-value ${monthProfit < 0 ? 'neg' : ''}">${fmtMoney(monthProfit)}</span><span class="muted" style="font-size:12px">estimate · <a class="linkish" data-action="nav-profit">details →</a></span></div>
-    <div class="card stat-card warn"><span class="stat-label">Needs Attention</span><span class="stat-value">${lowStock.length}</span><span class="muted" style="font-size:12px">low / out of stock · ${unpaid.length} unpaid bills</span></div>
+  let html = `<div class="dash-hero">
+    <div>
+      <h2>${greet}${uname}</h2>
+      <p>${todayPretty} · ${totalSkus} products · ${totalUnits.toLocaleString()} units tracked</p>
+    </div>
+    <div class="dash-hero-actions">
+      <button class="btn btn-soft-success" data-action="goto-add-bill"><span class="ic">${IC.plus}</span> Bill In (Add)</button>
+      <button class="btn btn-soft-danger" data-action="goto-deduct-bill"><span class="ic">${IC.minus}</span> Bill Out (Deduct)</button>
+      <button class="btn btn-primary" data-action="goto-invoice"><span class="ic">${IC.receipt}</span> New Invoice</button>
+    </div>
   </div>`;
 
-  html += `<div class="card" style="margin-bottom:16px">
-    <h3>🧾 Recent Activity</h3>
-    <a class="see-all muted" data-action="nav-transactions">See all →</a>`;
-  if (state.transactions.length === 0) {
-    html += `<div class="empty">No activity yet — start with ➕ Add Stock above.</div>`;
+  html += `<div class="stat-mini">
+    <div class="card stat-card clickable" data-action="nav-stock">
+      <div class="stat-top"><span class="stat-label">Inventory Value</span><span class="stat-ic">${IC.box}</span></div>
+      <span class="stat-value">${fmtMoney(stockValue)}</span>
+      <span class="stat-foot">${totalSkus} SKUs · ${totalUnits.toLocaleString()} units</span>
+    </div>
+    <div class="card stat-card clickable" data-action="nav-billing">
+      <div class="stat-top"><span class="stat-label">Today's Sales</span><span class="stat-ic">${IC.receipt}</span></div>
+      <span class="stat-value">${fmtMoney(todaySales)}</span>
+      <span class="stat-foot">This month: ${fmtMoney(monthSales)}</span>
+    </div>
+    <div class="card stat-card clickable" data-action="nav-profit">
+      <div class="stat-top"><span class="stat-label">Monthly Profit</span><span class="stat-ic">${IC.trend}</span></div>
+      <span class="stat-value ${monthProfit < 0 ? 'neg' : ''}">${fmtMoney(monthProfit)}</span>
+      <span class="stat-foot">Estimated margin · View report →</span>
+    </div>
+    <div class="card stat-card clickable ${outStock.length ? 'danger' : (lowStock.length ? 'warn' : '')}" data-action="goto-low-stock">
+      <div class="stat-top"><span class="stat-label">Needs Attention</span><span class="stat-ic">${IC.alert}</span></div>
+      <span class="stat-value">${lowStock.length}</span>
+      <span class="stat-foot">${lowOnly.length} low · ${outStock.length} out · ${unpaid.length} unpaid bills</span>
+    </div>
+  </div>`;
+
+  // Stock Health + Category Breakdown
+  const pctOk = totalSkus ? Math.round((healthyCount / totalSkus) * 100) : 100;
+  const pctLow = totalSkus ? Math.round((lowOnly.length / totalSkus) * 100) : 0;
+  const pctOut = totalSkus ? Math.max(0, 100 - pctOk - pctLow) : 0;
+
+  html += `<div class="card" style="margin-bottom:14px">
+    <h3><span>Stock Health &amp; Categories</span><a class="see-all" data-action="nav-stock">Open inventory →</a></h3>
+    <div class="health-bar">
+      ${pctOk > 0 ? `<div class="hb-ok" style="width:${pctOk}%"></div>` : ''}
+      ${pctLow > 0 ? `<div class="hb-low" style="width:${pctLow}%"></div>` : ''}
+      ${pctOut > 0 ? `<div class="hb-out" style="width:${pctOut}%"></div>` : ''}
+    </div>
+    <div class="health-legend" style="margin-bottom:${topCats.length ? '14px' : '0'}">
+      <span class="legend-item"><span class="dot dot-ok"></span> In Stock (${healthyCount})</span>
+      <span class="legend-item"><span class="dot dot-low"></span> Low Stock (${lowOnly.length})</span>
+      <span class="legend-item"><span class="dot dot-out"></span> Out of Stock (${outStock.length})</span>
+    </div>
+    ${topCats.map(c => `<div class="cat-row">
+      <span class="strong" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.name)}</span>
+      <div class="cat-bar-bg"><div class="cat-bar-fill" style="width:${Math.max(4, Math.round((c.value / maxCatVal) * 100))}%"></div></div>
+      <span class="num muted" style="text-align:right">${fmtMoney(c.value)}</span>
+    </div>`).join('')}
+  </div>`;
+
+  html += `<div class="grid-2">`;
+
+  // Needs Restocking
+  html += `<div class="card">
+    <h3><span>Needs Restocking</span><a class="see-all" data-action="goto-low-stock">View all →</a></h3>`;
+  if (lowStock.length === 0) {
+    html += `<div class="empty">All products are above their low-stock thresholds.</div>`;
   } else {
-    state.transactions.slice(0, 5).forEach(t => {
+    lowStock.slice(0, 6).forEach(p => {
+      const st = stockStatus(p);
       html += `<div class="list-row">
-        <div class="grow"><span class="badge ${t.type === 'add' ? 'badge-add' : 'badge-deduct'}">${t.type === 'add' ? '+' : '−'}${t.quantity}</span> <span class="strong">${esc(t.productName)}</span> <span class="muted" style="font-size:12px">via ${esc(t.source)}</span></div>
-        <div class="muted" style="font-size:12px;white-space:nowrap">${fmtDate(t.date)}</div>
+        <div class="grow">
+          <div class="strong">${esc(p.name)}</div>
+          <div class="mono muted" style="font-size:11.5px">${esc(p.sku || '—')} · ${p.quantity} / ${p.lowStockThreshold}</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <span class="badge ${st.cls}"><span class="dot ${p.quantity <= 0 ? 'dot-out' : 'dot-low'}"></span>${st.label}</span>
+          <button class="btn btn-sm" data-action="stock-step" data-id="${p.id}" data-delta="5" title="Quick add 5">+5</button>
+        </div>
       </div>`;
     });
   }
   html += `</div>`;
 
+  // Recent Activity
   html += `<div class="card">
-    <h3>⚠️ Low Stock <a class="see-all muted" data-action="nav-stock">View stock →</a></h3>`;
-  if (lowStock.length === 0) {
-    html += `<div class="empty">✅ Everything is well stocked.</div>`;
+    <h3><span>Recent Activity</span><a class="see-all" data-action="nav-transactions">Full ledger →</a></h3>`;
+  if (state.transactions.length === 0) {
+    html += `<div class="empty">No stock activity recorded yet.</div>`;
   } else {
-    lowStock.slice(0, 5).forEach(p => {
-      const st = stockStatus(p);
+    state.transactions.slice(0, 6).forEach(t => {
       html += `<div class="list-row">
-        <div class="grow"><div class="strong">${esc(p.name)}</div><div class="muted" style="font-size:12px">${esc(p.sku || '')}</div></div>
-        <div style="text-align:right"><span class="badge ${st.cls}">${st.label}</span><div style="font-weight:700;margin-top:4px">${p.quantity} / ${p.lowStockThreshold}</div></div>
+        <div class="grow">
+          <span class="badge ${t.type === 'add' ? 'badge-add' : 'badge-deduct'} num">${t.type === 'add' ? '+' : '−'}${t.quantity}</span>
+          <span class="strong" style="margin-left:6px">${esc(t.productName)}</span>
+          <span class="muted" style="font-size:11.5px;margin-left:4px">· ${esc(t.source)}</span>
+        </div>
+        <div class="muted num" style="font-size:11.5px;white-space:nowrap">${fmtDate(t.date)}</div>
       </div>`;
     });
   }
-  html += `</div>`;
+  html += `</div></div>`;
+
   setTopbarActions('');
   return html;
 }
@@ -348,15 +477,17 @@ function renderDashboard() {
 /* ---------------- more ---------------- */
 function renderMore() {
   const tiles = [
-    ['📈', 'Profit Estimate', 'Cost vs selling price', 'nav-profit'],
-    ['↩️', 'Sales Returns', 'Items customers bring back', 'nav-returns'],
-    ['➕', 'Add Stock', 'New items or received quantity', 'nav-add'],
-    ['➖', 'Deduct Stock', 'Sales, damages, losses', 'nav-deduct'],
-    ['📥', 'Purchases', 'Bills from suppliers', 'nav-purchases'],
-    ['🔢', 'Serial Numbers', 'Track units one-by-one', 'nav-serials'],
-    ['🧾', 'Transactions', 'History & 1-click Undo', 'nav-transactions'],
-    ['⚙️', 'Settings & AI OCR', 'Currency, AI Vision & backups', 'nav-settings'],
-    ['☁️', 'Cloud Save', 'Optional multi-device sync', 'nav-sync'],
+    [IC.scan, 'Add Stock (Bill In)', 'Scan purchase bill or enter manually', 'nav-add'],
+    [IC.minus, 'Deduct Stock (Bill Out)', 'Scan sales bill or deduct units', 'nav-deduct'],
+    [IC.receipt, 'Bills & GST', 'GST/Non-GST invoices & print templates', 'nav-billing'],
+    [IC.download, 'Purchases', 'Supplier purchase entries & cost price', 'nav-purchases'],
+    [IC.users, 'Parties & Khata', 'Customers, suppliers & payment ledger', 'nav-parties'],
+    [IC.ret, 'Sales Returns', 'Process returns & restock resellable items', 'nav-returns'],
+    [IC.trend, 'Profit Report', 'Estimated margin across items & months', 'nav-profit'],
+    [IC.hash, 'Serial Numbers', 'Track individual serial numbers', 'nav-serials'],
+    [IC.history, 'Transactions', 'Full movement history & 1-click Undo', 'nav-transactions'],
+    [IC.sliders, 'Settings & AI OCR', 'Currency, AI Vision boost & JSON backups', 'nav-settings'],
+    [IC.cloud, 'Cloud Sync', 'Optional multi-device cloud account', 'nav-sync'],
   ];
   let html = `<div class="tile-grid">`;
   tiles.forEach(([ic, t, d, act]) => {
@@ -402,42 +533,53 @@ function getFilteredSortedStock(qOverride) {
 function renderStock() {
   const rows = getFilteredSortedStock();
   const cats = Array.from(new Set(state.products.map(p => p.category || 'General'))).sort();
+  const cntAll = state.products.length;
+  const cntOut = state.products.filter(p => (p.quantity || 0) <= 0).length;
+  const cntLow = state.products.filter(p => (p.quantity || 0) > 0 && (p.quantity || 0) <= (p.lowStockThreshold || 0)).length;
+  const cntOk = Math.max(0, cntAll - cntOut - cntLow);
+
   let html = `<div class="toolbar">
-    <input class="search-input" id="stock-search" placeholder="🔍 Search name, SKU, serial, brand…" value="${esc(stockQuery || '')}" oninput="stockSearchInput(this.value)" enterkeyhint="search">
-    <div class="toolbar-right" style="flex-wrap:wrap">
-      <button class="btn btn-sm" data-action="stock-export-csv" title="Export inventory to CSV">⬇ CSV</button>
-      <button class="btn btn-sm" data-action="stock-export-xlsx" title="Export inventory to Excel">📊 Excel</button>
-      <button class="btn btn-sm" data-action="stock-template" title="Download sample CSV sheet">📄 Template</button>
-      <button class="btn btn-primary" data-action="product-new">✚ New Product</button>
+    <div class="search-box">
+      <span class="ic">${IC.search}</span>
+      <input class="search-input" id="stock-search" placeholder="Search product, SKU, serial, brand..." value="${esc(stockQuery || '')}" oninput="stockSearchInput(this.value)" enterkeyhint="search">
+      <span class="kbd-hint">/</span>
+    </div>
+    <div class="toolbar-right">
+      <button class="btn btn-sm btn-soft-success" data-action="goto-add-bill"><span class="ic">${IC.plus}</span> Bill In</button>
+      <button class="btn btn-sm btn-soft-danger" data-action="goto-deduct-bill"><span class="ic">${IC.minus}</span> Bill Out</button>
+      <button class="btn btn-sm" data-action="stock-export-csv" title="Export inventory to CSV"><span class="ic">${IC.download}</span> CSV</button>
+      <button class="btn btn-sm" data-action="stock-export-xlsx" title="Export inventory to Excel">Excel</button>
+      <button class="btn btn-sm" data-action="stock-template" title="Download sample CSV template">Template</button>
+      <button class="btn btn-sm btn-primary" data-action="product-new"><span class="ic">${IC.plus}</span> New Product</button>
     </div>
   </div>
   <div class="stock-controls">
-    <select id="stock-sort" onchange="stockSort=this.value; renderStock()">
-      <option value="qty_asc" ${stockSort === 'qty_asc' ? 'selected' : ''}>Sort: Quantity (Low → High)</option>
-      <option value="qty_desc" ${stockSort === 'qty_desc' ? 'selected' : ''}>Sort: Quantity (High → Low)</option>
-      <option value="sku" ${stockSort === 'sku' ? 'selected' : ''}>Sort: Serial / SKU (A–Z)</option>
-      <option value="name" ${stockSort === 'name' ? 'selected' : ''}>Sort: Name (A–Z)</option>
-      <option value="value_desc" ${stockSort === 'value_desc' ? 'selected' : ''}>Sort: Highest Value</option>
-    </select>
-    <select id="stock-status-filter" onchange="stockStatusFilter=this.value; renderStock()">
-      <option value="all" ${stockStatusFilter === 'all' ? 'selected' : ''}>All Status (${state.products.length})</option>
-      <option value="low" ${stockStatusFilter === 'low' ? 'selected' : ''}>⚠️ Low Stock</option>
-      <option value="out" ${stockStatusFilter === 'out' ? 'selected' : ''}>🔴 Out of Stock</option>
-      <option value="ok" ${stockStatusFilter === 'ok' ? 'selected' : ''}>✅ In Stock</option>
-    </select>
-    <select id="stock-cat-filter" onchange="stockCategoryFilter=this.value; renderStock()">
-      <option value="all" ${stockCategoryFilter === 'all' ? 'selected' : ''}>All Categories</option>
-      ${cats.map(c => `<option value="${esc(c)}" ${stockCategoryFilter === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
-    </select>
-    <button class="btn btn-sm btn-success" data-action="goto-add-bill">📄 + Bill In</button>
-    <button class="btn btn-sm btn-danger" data-action="goto-deduct-bill">📄 − Bill Out</button>
+    <div class="seg-pills" role="group" aria-label="Filter by stock status">
+      <button type="button" class="seg-pill ${stockStatusFilter === 'all' ? 'active' : ''}" data-action="stock-status-pill" data-status="all">All <span class="seg-count">${cntAll}</span></button>
+      <button type="button" class="seg-pill ${stockStatusFilter === 'low' ? 'active' : ''}" data-action="stock-status-pill" data-status="low"><span class="dot dot-low"></span> Low <span class="seg-count">${cntLow}</span></button>
+      <button type="button" class="seg-pill ${stockStatusFilter === 'out' ? 'active' : ''}" data-action="stock-status-pill" data-status="out"><span class="dot dot-out"></span> Out <span class="seg-count">${cntOut}</span></button>
+      <button type="button" class="seg-pill ${stockStatusFilter === 'ok' ? 'active' : ''}" data-action="stock-status-pill" data-status="ok"><span class="dot dot-ok"></span> In Stock <span class="seg-count">${cntOk}</span></button>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <select id="stock-sort" onchange="stockSort=this.value; renderStock()">
+        <option value="qty_asc" ${stockSort === 'qty_asc' ? 'selected' : ''}>Sort: Quantity (Low → High)</option>
+        <option value="qty_desc" ${stockSort === 'qty_desc' ? 'selected' : ''}>Sort: Quantity (High → Low)</option>
+        <option value="sku" ${stockSort === 'sku' ? 'selected' : ''}>Sort: Serial / SKU (A–Z)</option>
+        <option value="name" ${stockSort === 'name' ? 'selected' : ''}>Sort: Name (A–Z)</option>
+        <option value="value_desc" ${stockSort === 'value_desc' ? 'selected' : ''}>Sort: Highest Value</option>
+      </select>
+      <select id="stock-cat-filter" onchange="stockCategoryFilter=this.value; renderStock()">
+        <option value="all" ${stockCategoryFilter === 'all' ? 'selected' : ''}>All Categories</option>
+        ${cats.map(c => `<option value="${esc(c)}" ${stockCategoryFilter === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+      </select>
+    </div>
   </div>`;
-  html += `<div class="card table-wrap"><table class="data">`;
+  html += `<div class="card table-card"><div class="table-wrap"><table class="data">`;
   html += `<thead><tr><th>Product</th><th>SKU / Serial</th><th>Category</th><th>Unit Price</th><th>Quantity</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead><tbody id="stock-tbody">`;
   html += stockRowsHtml(rows);
-  html += `</tbody></table></div>`;
+  html += `</tbody></table></div></div>`;
   $('page').innerHTML = html;
-  setTopbarActions(`<button class="btn btn-primary" data-action="product-new">✚ New Product</button>`);
+  setTopbarActions(`<button class="btn btn-sm btn-primary" data-action="product-new"><span class="ic">${IC.plus}</span> New Product</button>`);
   return html;
 }
 
@@ -448,24 +590,35 @@ function stockRowsHtml(rows) {
   }
   rows.forEach(p => {
     const st = stockStatus(p);
+    const q = p.quantity || 0;
+    const th = Math.max(p.lowStockThreshold || 5, 1);
+    const fillPct = q <= 0 ? 0 : Math.min(100, Math.round((q / (th * 3)) * 100));
+    const fillCol = q <= 0 ? 'var(--danger)' : (q <= th ? 'var(--warning)' : 'var(--success)');
+    const dotCls = q <= 0 ? 'dot-out' : (q <= th ? 'dot-low' : 'dot-ok');
     html += `<tr>
-      <td><div class="strong">${esc(p.name)}</div>${p.brand ? `<div class="muted" style="font-size:11.5px">${esc(p.brand)}${p.partNumber ? ' · ' + esc(p.partNumber) : ''}</div>` : ''}</td>
-      <td class="mono">${esc(p.sku || '—')}</td>
-      <td>${esc(p.category || 'General')}</td>
-      <td>${fmtMoney(p.unitPrice)}</td>
       <td>
-        <div class="qty-stepper">
-          <button type="button" class="qty-step-btn" data-action="stock-step" data-id="${p.id}" data-delta="-1" title="Deduct 1">−</button>
-          <span class="qty-step-val">${p.quantity || 0}</span>
-          <button type="button" class="qty-step-btn" data-action="stock-step" data-id="${p.id}" data-delta="1" title="Add 1">+</button>
+        <div class="strong">${esc(p.name)}</div>
+        ${(p.brand || p.partNumber) ? `<div class="muted" style="font-size:11.5px">${esc([p.brand, p.partNumber].filter(Boolean).join(' · '))}</div>` : ''}
+      </td>
+      <td><span class="sku-chip">${esc(p.sku || '—')}</span></td>
+      <td><span class="muted" style="font-size:12.5px">${esc(p.category || 'General')}</span></td>
+      <td class="num">${fmtMoney(p.unitPrice)}</td>
+      <td>
+        <div class="qty-cell">
+          <div class="qty-stepper">
+            <button type="button" class="qty-step-btn" data-action="stock-step" data-id="${p.id}" data-delta="-1" title="Deduct 1">−</button>
+            <span class="qty-step-val">${q}</span>
+            <button type="button" class="qty-step-btn" data-action="stock-step" data-id="${p.id}" data-delta="1" title="Add 1">+</button>
+          </div>
+          <div class="qty-meter"><div class="qty-meter-fill" style="width:${fillPct}%;background:${fillCol}"></div></div>
         </div>
       </td>
-      <td><span class="badge ${st.cls}">${st.label}</span></td>
+      <td><span class="badge ${st.cls}"><span class="dot ${dotCls}"></span>${st.label}</span></td>
       <td><div class="row-actions" style="justify-content:flex-end">
-        <button class="btn btn-sm" data-action="product-edit" data-id="${p.id}">✏️ Edit</button>
-        <button class="btn btn-sm" data-action="goto-deduct" data-id="${p.id}">➖ Deduct</button>
-        <button class="btn btn-sm" data-action="goto-serials" data-id="${p.id}">🔢 Serials</button>
-        <button class="btn btn-sm btn-danger" data-action="product-delete" data-id="${p.id}">🗑</button>
+        <button class="btn btn-icon" data-action="product-edit" data-id="${p.id}" title="Edit product">${IC.edit}</button>
+        <button class="btn btn-icon" data-action="goto-deduct" data-id="${p.id}" title="Deduct stock">${IC.minus}</button>
+        <button class="btn btn-icon" data-action="goto-serials" data-id="${p.id}" title="Serial numbers">${IC.hash}</button>
+        <button class="btn btn-icon danger" data-action="product-delete" data-id="${p.id}" title="Delete product">${IC.trash}</button>
       </div></td>
     </tr>`;
   });
@@ -553,8 +706,8 @@ function stockSearchInput(q) {
 /* ---------------- add stock ---------------- */
 function renderAddStock() {
   let html = `<div class="tabs">
-    <button class="tab ${addTab === 'manual' ? 'active' : ''}" data-action="add-tab" data-tab="manual">✏️ Manual Add</button>
-    <button class="tab ${addTab === 'bill' ? 'active' : ''}" data-action="add-tab" data-tab="bill">📄 Bill / Sheet Upload (AI)</button>
+    <button class="tab ${addTab === 'manual' ? 'active' : ''}" data-action="add-tab" data-tab="manual"><span class="ic">${IC.edit}</span> Manual Entry</button>
+    <button class="tab ${addTab === 'bill' ? 'active' : ''}" data-action="add-tab" data-tab="bill"><span class="ic">${IC.scan}</span> Bill / Sheet Upload</button>
   </div>`;
 
   if (addTab === 'manual') {
@@ -590,24 +743,30 @@ function renderAddStock() {
       <button type="submit" class="btn btn-primary btn-lg">➕ Add to Stock</button>
     </form>`;
   } else {
-    html += `<div class="card" style="max-width:640px">
-      <h3>➕ Add Stock from ANY Bill or Spreadsheet 📄</h3>
-      <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px">
-        <div class="muted" style="font-size:13px"><strong style="color:var(--text)">Step 1 —</strong> Upload a bill photo, thermal receipt, supplier PDF, or Excel / CSV sheet</div>
-        <div class="muted" style="font-size:13px"><strong style="color:var(--text)">Step 2 —</strong> Every product &amp; quantity is extracted automatically and matched to your stock</div>
-        <div class="muted" style="font-size:13px"><strong style="color:var(--text)">Step 3 —</strong> Review / edit any line, then tap <strong>➕ Add All to Stock</strong></div>
+    html += `<div class="card" style="max-width:720px">
+      <h3>Add Stock from Bill or Spreadsheet</h3>
+      <div class="step-strip">
+        <div class="step-pill"><strong>1. Upload Document</strong>Photo, receipt, PDF, Excel, or CSV</div>
+        <div class="step-pill"><strong>2. Automatic Match</strong>Reads items &amp; links existing SKUs</div>
+        <div class="step-pill"><strong>3. Review &amp; Confirm</strong>Edit any quantity, then add all</div>
       </div>
       <div class="dropzone" id="bill-dropzone" data-action="bill-dropzone" data-mode="add">
-        <div class="dz-icon">🖼️</div>
-        <div><strong>Tap to upload</strong> or drop a purchase bill here</div>
-        <div class="muted" style="font-size:12px;margin-top:6px">📷 Photo / Receipt · 📑 PDF · 📊 Excel (.xlsx) · 📄 CSV — works offline &amp; online</div>
+        <div class="dz-icon-wrap">${IC.upload}</div>
+        <div class="strong" style="font-size:14.5px">Drop purchase bill here or click to browse</div>
+        <div class="muted" style="font-size:12.5px;margin-top:4px">Extracts line items, quantities &amp; rates automatically</div>
+        <div class="format-tags">
+          <span class="format-tag">JPG / PNG</span>
+          <span class="format-tag">PDF</span>
+          <span class="format-tag">XLSX</span>
+          <span class="format-tag">CSV</span>
+        </div>
       </div>
       <input type="file" id="bill-file" accept="image/*,.pdf,.csv,.xlsx,.xls,.tsv,.txt" style="display:none" onchange="billFileSelected(this, 'add')">
       <input type="file" id="bill-camera" accept="image/*" capture="environment" style="display:none" onchange="billFileSelected(this, 'add')">
       <div class="bill-sample-bar">
-        <button type="button" class="btn btn-sm" data-action="bill-camera" data-mode="add">📷 Take Photo</button>
-        <button type="button" class="btn btn-sm" data-action="bill-sample" data-mode="add">✨ Try Sample Purchase Bill</button>
-        <button type="button" class="btn btn-sm" data-action="nav-settings">🤖 AI Vision OCR Settings</button>
+        <button type="button" class="btn btn-sm" data-action="bill-camera" data-mode="add"><span class="ic">${IC.camera}</span> Take Photo</button>
+        <button type="button" class="btn btn-sm" data-action="bill-sample" data-mode="add"><span class="ic">${IC.sparkles}</span> Try Sample Purchase Bill</button>
+        <button type="button" class="btn btn-sm" data-action="nav-settings"><span class="ic">${IC.sliders}</span> AI Vision OCR Settings</button>
       </div>
     </div>`;
   }
@@ -638,7 +797,7 @@ function closeBillModal() {
 function applyBillModeUi() {
   const isDeduct = bill.mode === 'deduct';
   const title = document.getElementById('modal-bill-title');
-  if (title) title.textContent = isDeduct ? '📄 Bill Analysis — Deduct Stock' : '📄 Bill Analysis — Add Stock';
+  if (title) title.textContent = isDeduct ? 'Bill Analysis — Deduct Stock' : 'Bill Analysis — Add Stock';
   const bmAdd = document.getElementById('bm-add');
   const bmDed = document.getElementById('bm-deduct');
   if (bmAdd) bmAdd.className = 'bill-mode-btn' + (isDeduct ? '' : ' active-add');
@@ -647,8 +806,8 @@ function applyBillModeUi() {
   if (dedOpts) dedOpts.classList.toggle('hidden', !isDeduct);
   const confirmBtn = document.getElementById('bill-add');
   if (confirmBtn) {
-    confirmBtn.textContent = isDeduct ? '➖ Deduct All from Stock' : '➕ Add All to Stock';
-    confirmBtn.className = 'btn ' + (isDeduct ? 'btn-danger' : 'btn-primary');
+    confirmBtn.textContent = isDeduct ? 'Deduct All from Stock' : 'Add All to Stock';
+    confirmBtn.className = 'btn ' + (isDeduct ? 'btn-danger' : 'btn-success');
   }
 }
 
@@ -2403,7 +2562,7 @@ function renderTransactions() {
       <td><span class="strong">${t.quantity}</span></td>
       <td>${esc(t.source)}</td>
       <td>${esc(t.note || '—')}</td>
-      <td style="text-align:right">${canUndo ? `<button class="btn btn-sm" data-action="tx-undo" data-id="${t.id}">↩️ Undo</button>` : (t.undone ? '<span class="muted" style="font-size:12px">Undone</span>' : '—')}</td>
+      <td style="text-align:right">${canUndo ? `<button class="btn btn-sm" data-action="tx-undo" data-id="${t.id}"><span class="ic">${IC.undo}</span> Undo</button>` : (t.undone ? '<span class="muted" style="font-size:12px">Undone</span>' : '—')}</td>
     </tr>`;
   });
   html += `</tbody></table></div>`;
@@ -2415,29 +2574,35 @@ function renderTransactions() {
 /* ---------------- deduct page (Manual + Bill Upload) ---------------- */
 function renderDeduct() {
   let html = `<div class="tabs">
-    <button class="tab ${deductTab === 'manual' ? 'active' : ''}" data-action="deduct-tab" data-tab="manual">✏️ Manual Deduct</button>
-    <button class="tab ${deductTab === 'bill' ? 'active' : ''}" data-action="deduct-tab" data-tab="bill">📄 Bill / Sheet Upload (AI)</button>
+    <button class="tab ${deductTab === 'manual' ? 'active' : ''}" data-action="deduct-tab" data-tab="manual"><span class="ic">${IC.edit}</span> Manual Deduct</button>
+    <button class="tab ${deductTab === 'bill' ? 'active' : ''}" data-action="deduct-tab" data-tab="bill"><span class="ic">${IC.scan}</span> Bill / Sheet Upload</button>
   </div>`;
 
   if (deductTab === 'bill') {
-    html += `<div class="card" style="max-width:640px">
-      <h3>➖ Deduct Stock from ANY Sales / Dispatch Bill 📄</h3>
-      <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px">
-        <div class="muted" style="font-size:13px"><strong style="color:var(--text)">Step 1 —</strong> Upload a sales bill photo, receipt, dispatch PDF, or Excel / CSV sheet</div>
-        <div class="muted" style="font-size:13px"><strong style="color:var(--text)">Step 2 —</strong> Every item &amp; quantity is read automatically and linked to your current stock</div>
-        <div class="muted" style="font-size:13px"><strong style="color:var(--text)">Step 3 —</strong> Check stock balances &amp; tap <strong>➖ Deduct All from Stock</strong></div>
+    html += `<div class="card" style="max-width:720px">
+      <h3>Deduct Stock from Sales or Dispatch Bill</h3>
+      <div class="step-strip">
+        <div class="step-pill"><strong>1. Upload Bill</strong>Sales invoice, receipt, PDF, or sheet</div>
+        <div class="step-pill"><strong>2. Verify Balances</strong>Live before → after stock preview</div>
+        <div class="step-pill"><strong>3. Safe Deduction</strong>Prevents accidental negative stock</div>
       </div>
-      <div class="dropzone" id="deduct-bill-dropzone" data-action="bill-dropzone" data-mode="deduct">
-        <div class="dz-icon">🧾</div>
-        <div><strong>Tap to upload</strong> or drop a sales / dispatch bill here</div>
-        <div class="muted" style="font-size:12px;margin-top:6px">📷 Photo / Receipt · 📑 PDF · 📊 Excel (.xlsx) · 📄 CSV — blocks negative stock safely</div>
+      <div class="dropzone deduct-zone" id="deduct-bill-dropzone" data-action="bill-dropzone" data-mode="deduct">
+        <div class="dz-icon-wrap">${IC.upload}</div>
+        <div class="strong" style="font-size:14.5px">Drop sales / dispatch bill here or click to browse</div>
+        <div class="muted" style="font-size:12.5px;margin-top:4px">Matches existing inventory automatically &amp; flags shortages</div>
+        <div class="format-tags">
+          <span class="format-tag">JPG / PNG</span>
+          <span class="format-tag">PDF</span>
+          <span class="format-tag">XLSX</span>
+          <span class="format-tag">CSV</span>
+        </div>
       </div>
       <input type="file" id="deduct-bill-file" accept="image/*,.pdf,.csv,.xlsx,.xls,.tsv,.txt" style="display:none" onchange="billFileSelected(this, 'deduct')">
       <input type="file" id="deduct-bill-camera" accept="image/*" capture="environment" style="display:none" onchange="billFileSelected(this, 'deduct')">
       <div class="bill-sample-bar">
-        <button type="button" class="btn btn-sm" data-action="bill-camera" data-mode="deduct">📷 Take Photo</button>
-        <button type="button" class="btn btn-sm" data-action="bill-sample" data-mode="deduct">✨ Try Sample Sales Bill</button>
-        <button type="button" class="btn btn-sm" data-action="nav-settings">🤖 AI Vision OCR Settings</button>
+        <button type="button" class="btn btn-sm" data-action="bill-camera" data-mode="deduct"><span class="ic">${IC.camera}</span> Take Photo</button>
+        <button type="button" class="btn btn-sm" data-action="bill-sample" data-mode="deduct"><span class="ic">${IC.sparkles}</span> Try Sample Sales Bill</button>
+        <button type="button" class="btn btn-sm" data-action="nav-settings"><span class="ic">${IC.sliders}</span> AI Vision OCR Settings</button>
       </div>
     </div>`;
     $('page').innerHTML = html;
@@ -4040,6 +4205,9 @@ function handleAction(e) {
     case 'gate-verify': gateVerify(); return;
     case 'gate-skip': hideLoginGate(); toast('Running in Local Mode — data is saved on this device', 'info'); return;
     case 'stock-step': quickStepStock(el.dataset.id, parseInt(el.dataset.delta, 10) || 0); return;
+    case 'stock-status-pill': stockStatusFilter = el.dataset.status || 'all'; renderStock(); return;
+    case 'goto-low-stock': stockStatusFilter = 'low'; stockSort = 'qty_asc'; setPage('stock'); return;
+    case 'toggle-theme': toggleTheme(); return;
     case 'stock-export-csv': exportStockCsv(); return;
     case 'stock-export-xlsx': exportStockExcel(); return;
     case 'stock-template': downloadCsvTemplate(); return;
@@ -4262,11 +4430,11 @@ function updateCloudBadge(chk) {
   if (!chk) return;
   if (chk.ok) {
     const t = (cloudLastSync || new Date().toISOString());
-    el.textContent = '☁ Synced · ' + new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    el.innerHTML = `<span class="dot dot-ok"></span> Synced · ${new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
     el.className = 'cloud-badge cloud-ok';
   } else {
     const off = chk.reason === 'signed-out' || !cloudSessionEmail;
-    el.textContent = off ? '☁ Sign in for cloud save' : '☁ Sync error';
+    el.innerHTML = off ? `<span class="ic">${IC.cloud}</span> Local Mode` : `<span class="dot dot-out"></span> Sync paused`;
     el.className = off ? 'cloud-badge cloud-off' : 'cloud-badge cloud-err';
   }
 }
@@ -4341,8 +4509,8 @@ function renderSettings() {
   const ai = loadAiConfig();
   const cur = getCurrency();
   const lowDef = getLowStockDefault();
-  const html = `<form id="settings-form" class="card" style="max-width:640px">
-    <h3>⚙️ General Preferences</h3>
+  const html = `<form id="settings-form" class="card" style="max-width:680px">
+    <h3>General Preferences</h3>
     <div class="form-grid">
       <div class="field">
         <label>Currency Symbol</label>
@@ -4356,7 +4524,7 @@ function renderSettings() {
       </div>
     </div>
 
-    <h3 style="margin-top:16px">🤖 Bill Recognition &amp; AI Vision OCR (Optional)</h3>
+    <h3 style="margin-top:18px">Bill Recognition &amp; AI Vision OCR (Optional)</h3>
     <p class="hint" style="margin:-6px 0 12px">Built-in offline OCR (Tesseract.js + 2D table parser) works free out of the box for printed bills, receipts, PDFs &amp; Excel. Optionally add a Gemini or OpenAI API key below for near-100% accuracy on handwritten or faded bills (key stays privately in this browser only).</p>
     <div class="form-grid">
       <div class="field">
@@ -4376,15 +4544,15 @@ function renderSettings() {
         <input id="set-ai-key" type="password" value="${esc(ai.apiKey)}" placeholder="Paste API key if using Gemini or OpenAI Vision">
       </div>
     </div>
-    <button type="submit" class="btn btn-primary">💾 Save Settings</button>
+    <button type="submit" class="btn btn-primary">Save Settings</button>
   </form>
 
-  <div class="card" style="max-width:640px;margin-top:16px">
-    <h3>💾 Backup &amp; Restore</h3>
+  <div class="card" style="max-width:680px;margin-top:14px">
+    <h3>Backup &amp; Restore</h3>
     <p class="hint" style="margin:-6px 0 12px">Download a full JSON backup of all products, bills, khata &amp; transactions, or restore from a saved backup file anytime.</p>
     <div class="row-actions">
-      <button type="button" class="btn btn-primary" data-action="backup-export">⬇ Download Full Backup (.json)</button>
-      <button type="button" class="btn" data-action="backup-import">⬆ Restore Backup (.json)</button>
+      <button type="button" class="btn btn-primary" data-action="backup-export"><span class="ic">${IC.download}</span> Download Backup (.json)</button>
+      <button type="button" class="btn" data-action="backup-import">Restore Backup (.json)</button>
       <input type="file" id="backup-import-file" accept=".json,application/json" style="display:none" onchange="importFullBackup(this)">
     </div>
   </div>`;
@@ -4689,6 +4857,20 @@ document.getElementById('quick-sheet').addEventListener('click', function (e) {
 });
 
 let stockQuery = '';
+
+// Restore saved appearance theme
+try { applyTheme(localStorage.getItem('stockflow_theme') || 'light'); } catch (e) {}
+
+// Global keyboard shortcuts: '/' focuses search, 'Escape' closes modals/sheets
+document.addEventListener('keydown', function (e) {
+  if (e.key === 'Escape') {
+    closeQuickSheet(); closeBillModal(); closeProductModal(); closeInvoiceModal();
+    closePurchaseModal(); closePartyModal(); closeReturnModal(); closeBillFormatModal();
+  } else if (e.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes((document.activeElement || {}).tagName)) {
+    const s = document.getElementById('stock-search');
+    if (s) { e.preventDefault(); s.focus(); }
+  }
+});
 
 setPage('dashboard');
 bootApp();
