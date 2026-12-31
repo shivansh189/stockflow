@@ -109,6 +109,10 @@
     const mime = String(file.type || '').toLowerCase();
     const size = Number(file.size || 0);
     if (size <= 0) return { ok: false, error: 'Uploaded file is empty.' };
+    // Explicitly reject executable/scriptable types (SVG XSS, HTML, JS, EXE)
+    if (ext === 'svg' || ext === 'html' || ext === 'htm' || ext === 'js' || ext === 'exe' || mime.includes('svg') || mime.includes('html') || mime.includes('javascript')) {
+      return { ok: false, error: 'Blocked unsafe file type (SVG / HTML / executable files are not allowed).' };
+    }
 
     if (kind === 'backup') {
       if (ext !== 'json' && mime !== 'application/json') return { ok: false, error: 'Backup must be a .json file.' };

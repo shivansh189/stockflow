@@ -534,6 +534,210 @@ assert.deepEqual(Array.from(tallyExItems.map(i => i.qty)), [4, 2]);
 assert.deepEqual(Array.from(tallyExItems.map(i => i.price)), [2750, 14800]);
 console.log('[PASS] 15. Universal QR/Barcode (GS1-128, UPC/EAN-13, Multi-line KV, Purchase Scan, Inventory Scan) + 22-Row Tally Excel: ALL PASS!');
 
-console.log('\n====================================================================');
-console.log('ALL 15 MASSIVE REAL-WORLD ACCURACY & HARDWARE STRESS SUITES PASSED!');
-console.log('====================================================================');
+// =========================================================================
+// 16. KIRANA / GROCERY SHOP FULL LIFECYCLE (FRACTIONAL KG/LTR + FLOATING-POINT
+//     DRIFT GUARD + WHATSAPP ORDER + PACK-SIZE SPEC GUARD)
+// =========================================================================
+sandbox.loadShopDemo('kirana', true);
+await new Promise(r => setTimeout(r, 30)); // allow async demo chain signing
+assert.equal(state.settings.shopType, 'kirana');
+assert.equal(state.products.length, 8);
+const toorDal = state.products.find(p => p.sku === 'KR-DAL01');
+assert.equal(toorDal.unit, 'kg');
+assert.equal(toorDal.quantity, 34.5);
+// IEEE-754 floating-point drift torture test: 34.5 - 0.3 - 0.3 - 0.4 - 33.5 MUST hit exact 0!
+assert.equal(sandbox.deductStockEntry({ productId: toorDal.id, quantity: 0.3, reason: 'Retail 300g', source: 'manual' }).ok, true);
+assert.equal(sandbox.deductStockEntry({ productId: toorDal.id, quantity: 0.3, reason: 'Retail 300g', source: 'manual' }).ok, true);
+assert.equal(sandbox.deductStockEntry({ productId: toorDal.id, quantity: 0.4, reason: 'Retail 400g', source: 'manual' }).ok, true);
+assert.equal(sandbox.deductStockEntry({ productId: toorDal.id, quantity: 33.5, reason: 'Wholesale', source: 'manual' }).ok, true);
+assert.equal(toorDal.quantity, 0, `Floating-point drift broke Kirana kg math! Got ${toorDal.quantity}`);
+assert.equal(sandbox.addStockEntry({ productId: toorDal.id, name: toorDal.name, quantity: 25.75, unit: 'kg', source: 'bill' }).ok, true);
+assert.equal(toorDal.quantity, 25.75);
+
+const kiranaWa = '2.5 kg Tata Sampann Toor Dal 1kg @ 175, 1.5 ltr Fortune Kachi Ghani Mustard Oil 1L @ 168, 5 kg Loose Refined Sugar @ 46';
+const kItems = sandbox.BillEngine.parseQuickTextOrder(kiranaWa);
+assert.equal(kItems.length, 3, `Expected 3 Kirana WhatsApp items, got ${JSON.stringify(kItems)}`);
+assert.deepEqual(Array.from(kItems.map(i => i.qty)), [2.5, 1.5, 5]);
+assert.deepEqual(Array.from(kItems.map(i => i.unit)), ['kg', 'ltr', 'kg']);
+const kMatched = sandbox.matchExistingProducts(kItems);
+assert.deepEqual(Array.from(kMatched.map(m => state.products.find(p => p.id === m.productMatch)?.sku)), ['KR-DAL01', 'KR-OIL01', 'KR-SUG01']);
+// Kirana pack-size spec guard: 5kg Toor Dal MUST NOT falsely match 1kg Toor Dal!
+const kSpecGuard = sandbox.matchExistingProducts([{ name: 'Tata Sampann Toor Dal 5kg', qty: 2, price: 850 }]);
+assert.notEqual(state.products.find(p => p.id === kSpecGuard[0].productMatch)?.sku, 'KR-DAL01', 'Kirana 5kg pack MUST NOT match 1kg pack!');
+console.log('[PASS] 16. Kirana / Grocery Shop (0.3+0.3+0.4+33.5 kg zero-drift math, fractional WhatsApp order, kg/ltr/pkt units & 5kg vs 1kg spec guard!)');
+
+// =========================================================================
+// 17. COTTON & TEXTILE MILL SHOP FULL LIFECYCLE (MTR / THAAN / BALE / YARN COUNT
+//     PDF WITH 5% TEXTILE GST + 2% DISC + GSM & YARN COUNT SPEC GUARDS)
+// =========================================================================
+sandbox.loadShopDemo('cotton', true);
+await new Promise(r => setTimeout(r, 30));
+assert.equal(state.settings.shopType, 'cotton');
+assert.equal(state.products.length, 8);
+const poplin = state.products.find(p => p.sku === 'CT-POP60');
+assert.equal(poplin.unit, 'mtr');
+assert.equal(sandbox.addStockEntry({ productId: poplin.id, name: poplin.name, quantity: 37.75, unit: 'mtr', source: 'bill' }).ok, true);
+assert.equal(sandbox.deductStockEntry({ productId: poplin.id, quantity: 18.25, reason: 'Cut piece', source: 'manual' }).ok, true);
+assert.equal(poplin.quantity, 265, `Cotton meter math failed: expected 265, got ${poplin.quantity}`);
+
+// Surat Cotton Mill PDF Invoice with 2% Discount + 5% Textile GST + mtr/thaan/bale/kg units!
+const cottonPdfItems = [
+  pdfItem('TAX INVOICE — SURAT TEXTILE MILLS', 180, 810, 12),
+  pdfItem('GSTIN: 24AAACA9012B1Z9', 40, 790, 9),
+  pdfItem('Sr', 30, 740, 9), pdfItem('Particulars', 65, 740, 9), pdfItem('HSN', 270, 740, 9),
+  pdfItem('Qty', 330, 740, 9), pdfItem('Unit', 375, 740, 9), pdfItem('Rate', 415, 740, 9),
+  pdfItem('Disc', 465, 740, 9), pdfItem('GST', 500, 740, 9), pdfItem('Total', 540, 740, 9),
+  // Row 1: 42.5 mtr * 108 * 0.98 * 1.05 = 4723.11
+  pdfItem('1', 32, 710, 9), pdfItem('Pure Cotton Poplin White 60x60 120gsm', 65, 710, 9), pdfItem('5208', 270, 710, 9),
+  pdfItem('42.5', 330, 710, 9), pdfItem('mtr', 375, 710, 9), pdfItem('108.00', 415, 710, 9),
+  pdfItem('2%', 465, 710, 9), pdfItem('5%', 500, 710, 9), pdfItem('4,723.11', 540, 710, 9),
+  // Row 2: 3 bale * 25200 * 1.05 = 79380
+  pdfItem('2', 32, 686, 9), pdfItem('Raw Cotton Shankar-6 Grade A', 65, 686, 9), pdfItem('5201', 270, 686, 9),
+  pdfItem('3', 330, 686, 9), pdfItem('bale', 375, 686, 9), pdfItem('25,200.00', 415, 686, 9),
+  pdfItem('0%', 465, 686, 9), pdfItem('5%', 500, 686, 9), pdfItem('79,380.00', 540, 686, 9),
+  // Row 3: 5 thaan * 1520 * 1.05 = 7980
+  pdfItem('3', 32, 662, 9), pdfItem('Muslin Malmal Bleach Thaan (20m)', 65, 662, 9), pdfItem('5208', 270, 662, 9),
+  pdfItem('5', 330, 662, 9), pdfItem('thaan', 375, 662, 9), pdfItem('1,520.00', 415, 662, 9),
+  pdfItem('0%', 465, 662, 9), pdfItem('5%', 500, 662, 9), pdfItem('7,980.00', 540, 662, 9),
+  pdfItem('Grand Total', 420, 630, 10), pdfItem('92,083.11', 540, 630, 10),
+];
+const ctRows = sandbox.BillEngine.pdfTextContentToRows({ items: cottonPdfItems });
+const ctRes = sandbox.BillEngine.extractItemsFromPageRows(ctRows, null);
+assert.equal(ctRes.items.length, 3, `Expected 3 Cotton Mill PDF items, got ${JSON.stringify(ctRes.items)}`);
+assert.deepEqual(Array.from(ctRes.items.map(i => i.qty)), [42.5, 3, 5]);
+assert.deepEqual(Array.from(ctRes.items.map(i => i.unit)), ['mtr', 'bale', 'thaan']);
+assert.deepEqual(Array.from(ctRes.items.map(i => i.confidence)), ['high', 'high', 'high']);
+
+// Textile Spec Guard: 40s vs 60s Yarn Count & 120gsm vs 180gsm MUST NEVER cross-match!
+const ctMatches = sandbox.matchExistingProducts([
+  { name: 'Combed Cotton Yarn 60s Count', qty: 10, price: 395 },
+  { name: 'Combed Cotton Yarn 40s Count', qty: 10, price: 315 },
+  { name: 'Pure Cotton Poplin White 60x60 180gsm', qty: 20, price: 195 },
+]);
+assert.equal(state.products.find(p => p.id === ctMatches[0].productMatch)?.sku, 'CT-YRN60');
+assert.equal(state.products.find(p => p.id === ctMatches[1].productMatch)?.sku, 'CT-YRN40');
+assert.notEqual(state.products.find(p => p.id === ctMatches[2].productMatch)?.sku, 'CT-POP60', '180gsm Poplin MUST NOT match 120gsm Poplin!');
+console.log('[PASS] 17. Cotton & Textile Shop (42.5 mtr / 3 bale / 5 thaan PDF with 2% disc + 5% GST, cut-piece math & 40s/60s/180gsm spec guards!)');
+
+// =========================================================================
+// 18. PHARMACY & MEDICAL SHOP (MG DOSAGE SPEC GUARD + STRIP/BOTTLE CSV)
+// =========================================================================
+const pharmaCsv = [
+  'SKU,Product Name,Category,Quantity,Unit,Unit Price,Cost Price,Brand',
+  'PH-DL650,Dolo 650mg Paracetamol Tablet,Analgesic,45,strip,34,24,Micro Labs',
+  'PH-DL500,Dolo 500mg Paracetamol Tablet,Analgesic,30,strip,28,19,Micro Labs',
+  'PH-BEN150,Benadryl Cough Syrup 150ml,Syrup,18,bottle,142,108,Kenvue',
+].join('\n');
+const pharmaItems = sandbox.mapSheetRows(sandbox.parseCsvRows(pharmaCsv));
+assert.equal(pharmaItems.length, 3);
+assert.deepEqual(Array.from(pharmaItems.map(i => i.unit)), ['strip', 'strip', 'bottle']);
+for (const it of pharmaItems) sandbox.addStockEntry({ name: it.name, sku: it.sku, category: it.category, unit: it.unit, unitPrice: it.price, costPrice: it.costPrice, brand: it.brand, quantity: it.qty, source: 'bill' });
+const phMatch = sandbox.matchExistingProducts([
+  { name: 'Dolo 650mg Paracetamol', qty: 2, price: 34 },
+  { name: 'Dolo 500mg Paracetamol', qty: 3, price: 28 },
+]);
+assert.equal(state.products.find(p => p.id === phMatch[0].productMatch)?.sku, 'PH-DL650', 'Dolo 650mg must match PH-DL650');
+assert.equal(state.products.find(p => p.id === phMatch[1].productMatch)?.sku, 'PH-DL500', 'Dolo 500mg must match PH-DL500');
+console.log('[PASS] 18. Pharmacy & Medical Store (strip/bottle CSV import & strict 650mg vs 500mg dosage spec guard!)');
+
+// =========================================================================
+// 19. COMPLETE COMMERCE ENGINE (PURCHASE WEIGHTED-AVG COST, GST INVOICE,
+//     PARTY KHATA OUTSTANDING, PARTIAL PAYMENT, RESELLABLE/DAMAGED RETURNS & PROFIT)
+// =========================================================================
+const dolo650 = state.products.find(p => p.sku === 'PH-DL650');
+const doloOrigQty = dolo650.quantity; // 45 @ cost 24
+// Simulate Purchase of 15 strips @ cost 32 -> weighted avg cost = (45*24 + 15*32)/60 = 1560/60 = 26.00!
+const testSup = { id: 'sup-t1', type: 'supplier', name: 'Apollo Pharma Wholesale', phone: '9000011111' };
+const testCust = { id: 'cust-t1', type: 'customer', name: 'City Clinic', phone: '9000022222' };
+state.parties.push(testSup, testCust);
+sandbox.document.getElementById('pur-no').value = 'PUR-T1';
+sandbox.document.getElementById('pur-date').value = new Date().toISOString().slice(0, 10);
+sandbox.document.getElementById('pur-note').value = 'Test lot';
+const purSupEl = sandbox.document.getElementById('pur-supplier');
+purSupEl.value = testSup.name; purSupEl.dataset.pid = testSup.id; purSupEl.dataset.ptype = 'supplier';
+vm.runInContext(`purchaseLines = [{ productId: "${dolo650.id}", qty: 15, unitCost: 32 }]`, sandbox);
+sandbox.handlePurchaseSave({ preventDefault() {} });
+assert.equal(dolo650.quantity, doloOrigQty + 15, 'Purchase must add 15 strips');
+assert.equal(Math.round(dolo650.costPrice * 100) / 100, 26, `Weighted avg cost must be 26, got ${dolo650.costPrice}`);
+
+// Issue GST Invoice for 10 strips @ 34, 18% GST -> subtotal 340, GST 61.2, total 401.20 (unpaid -> goes to Khata!)
+vm.runInContext(`editingProductId = null; invoiceMode = 'gst'; invoiceLines = [{ productId: "${dolo650.id}", qty: 10, unitPrice: 34, gstRate: 18, discount: 0, discountPct: 0 }]`, sandbox);
+sandbox.document.getElementById('inv-no').value = 'GST-T1';
+sandbox.document.getElementById('inv-date').value = new Date().toISOString().slice(0, 10);
+sandbox.document.getElementById('inv-status').value = 'unpaid';
+const invCustEl = sandbox.document.getElementById('inv-customer');
+invCustEl.value = testCust.name; invCustEl.dataset.pid = testCust.id; invCustEl.dataset.ptype = 'customer';
+sandbox.handleInvoiceSave({ preventDefault() {} });
+assert.equal(dolo650.quantity, doloOrigQty + 5, 'Invoice must deduct 10 strips');
+assert.equal(Math.round(sandbox.partyOutstanding('customer', testCust.id) * 100) / 100, 401.2, 'Customer Khata must equal unpaid 401.20');
+
+// Record partial payment of 200 -> Khata must drop to 201.20
+state.payments.push({ id: 'pay-t1', partyType: 'customer', partyId: testCust.id, invoiceId: null, amount: 200, method: 'UPI', date: new Date().toISOString() });
+assert.equal(Math.round(sandbox.partyOutstanding('customer', testCust.id) * 100) / 100, 201.2, 'Khata after ₹200 payment must be 201.20');
+
+// Process Sales Return: 2 resellable (+2 back to stock) + 1 damaged (0 back to stock), refund 34 each -> total refund 102 -> Khata drops to 99.20!
+vm.runInContext(`returnCtx = { customerId: "${testCust.id}", invoiceId: "" }; returnLines = [{ productId: "${dolo650.id}", qty: 2, condition: "resellable", refund: 34 }, { productId: "${dolo650.id}", qty: 1, condition: "damaged", refund: 34 }]`, sandbox);
+sandbox.document.getElementById('ret-no').value = 'RET-T1';
+sandbox.document.getElementById('ret-date').value = new Date().toISOString().slice(0, 10);
+sandbox.document.getElementById('ret-customer').value = testCust.id;
+sandbox.document.getElementById('ret-note').value = 'Damaged strip';
+sandbox.handleReturnSave({ preventDefault() {} });
+assert.equal(dolo650.quantity, doloOrigQty + 7, 'Resellable return (+2) adds stock while damaged (+1) must NOT add stock!');
+assert.equal(Math.round(sandbox.partyOutstanding('customer', testCust.id) * 100) / 100, 99.2, 'Khata after ₹102 return must be 99.20');
+const mProfit = sandbox.monthlyProfitEstimate(new Date().toISOString().slice(0, 7));
+assert.ok(typeof mProfit === 'number' && isFinite(mProfit), 'Monthly profit estimate must be a valid finite number');
+console.log('[PASS] 19. Full Commerce Engine (Weighted-Avg Cost 26.00, GST Invoice 401.20, Khata 401.20->201.20->99.20, Resellable/Damaged Returns & Profit Report!)');
+
+// =========================================================================
+// 20. SMART REORDER FORECAST + 1-CLICK BATCH UNDO
+// =========================================================================
+const undoBatch = 'b-undo-test';
+const preUndoQty = poplin.quantity;
+const u1 = sandbox.addStockEntry({ productId: poplin.id, name: poplin.name, quantity: 10.5, source: 'bill', batchId: undoBatch });
+const u2 = sandbox.addStockEntry({ productId: dolo650.id, name: dolo650.name, quantity: 4, source: 'bill', batchId: undoBatch });
+assert.equal(poplin.quantity, preUndoQty + 10.5);
+sandbox.undoTransaction(u1.txId);
+assert.equal(poplin.quantity, preUndoQty, 'Batch undo must revert fractional Poplin qty');
+assert.equal(dolo650.quantity, doloOrigQty + 7, 'Batch undo must revert sibling Dolo qty in same batchId');
+const forecasts = sandbox.computeReorderForecasts();
+assert.ok(Array.isArray(forecasts) && forecasts.length >= 1, 'Smart Reorder Forecast must predict low/out-of-stock items');
+console.log(`[PASS] 20. Smart Reorder Forecast (${forecasts.length} items flagged) & 1-Click Fractional Batch Undo: PASS!`);
+
+// =========================================================================
+// 21. SECURITY & RELIABILITY CORE (UPLOAD VALIDATION, IDEMPOTENCY, CIRCUIT BREAKER, AUTO-BACKUP)
+// =========================================================================
+assert.equal(sandbox.SF.validateUpload({ name: 'evil.exe', type: 'application/x-msdownload', size: 1024 }, 'bill').ok, false, 'Must block .exe upload');
+assert.equal(sandbox.SF.validateUpload({ name: 'xss.svg', type: 'image/svg+xml', size: 1024 }, 'bill').ok, false, 'Must block SVG XSS upload');
+assert.equal(sandbox.SF.validateUpload({ name: 'huge.pdf', type: 'application/pdf', size: 40 * 1024 * 1024 }, 'bill').ok, false, 'Must block >25MB upload');
+assert.equal(sandbox.SF.validateUpload({ name: 'bill.pdf', type: 'application/pdf', size: 2048 }, 'bill').ok, true, 'Must allow valid PDF');
+assert.equal(sandbox.SF.beginIdempotent('idem-key-1'), true);
+assert.equal(sandbox.SF.beginIdempotent('idem-key-1'), false, 'Duplicate in-flight commit MUST be blocked');
+sandbox.SF.finishIdempotent('idem-key-1', true);
+assert.equal(sandbox.SF.beginIdempotent('idem-key-1'), false, 'Completed idempotency key MUST stay blocked');
+sandbox.SF.circuit.recordFailure(); sandbox.SF.circuit.recordFailure(); sandbox.SF.circuit.recordFailure();
+assert.equal(sandbox.SF.circuit.canRequest(), false, 'Circuit breaker must open after 3 failures');
+sandbox.SF.circuit.recordSuccess();
+assert.equal(sandbox.SF.circuit.canRequest(), true, 'Circuit breaker must close on success');
+sandbox.SF.maybeAutoBackup(state);
+assert.ok(sandbox.SF.listAutoBackups().length >= 1, 'Daily auto-backup snapshot must be created');
+console.log('[PASS] 21. Security & Reliability Core (Upload Guard, Idempotency Lock, Circuit Breaker & Daily Auto-Backup): ALL PASS!');
+
+// =========================================================================
+// 22. RENDER EVERY SINGLE SCREEN IN STOCKFLOW (14/14 ZERO CRASHES) + AUDIT INTEGRITY
+// =========================================================================
+const ALL_PAGES = ['dashboard', 'stock', 'add', 'deduct', 'purchases', 'billing', 'returns', 'profit', 'serials', 'parties', 'transactions', 'sync', 'settings', 'more'];
+for (const pg of ALL_PAGES) {
+  sandbox.setPage(pg, true);
+  const rendered = sandbox.document.getElementById('page').innerHTML;
+  assert.ok(typeof rendered === 'string' && rendered.length > 40, `Page "${pg}" rendered empty or crashed!`);
+}
+// Verify fresh SHA-256 chain integrity across all current demo + commerce transactions!
+await new Promise(r => setTimeout(r, 40));
+const finalAudit = await sandbox.SF.verifyAuditChain(state.transactions);
+assert.equal(finalAudit.ok, true, `Final multi-shop SHA-256 audit chain failed: ${finalAudit.message}`);
+console.log(`[PASS] 22. All 14/14 StockFlow Screens Rendered with 0 Crashes + Final SHA-256 Audit Chain (${finalAudit.checked} signed tx) INTACT!`);
+
+console.log('\n============================================================================');
+console.log('ALL 22 MASSIVE MULTI-INDUSTRY & FULL-APP STRESS SUITES PASSED (0 BREAKAGE)!');
+console.log('Industries verified: Kirana · Hardware · Cotton/Textile · Pharmacy · Retail');
+console.log('============================================================================');

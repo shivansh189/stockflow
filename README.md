@@ -6,7 +6,7 @@
 [![Release](https://img.shields.io/github/v/release/shivansh189/stockflow?style=flat-square&color=1d4ed8)](https://github.com/shivansh189/stockflow/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-059669?style=flat-square)](LICENSE)
 
-**StockFlow** is an offline-first, zero-setup Inventory, Universal Bill OCR, QR/Barcode Scanner, GST Billing, Khata & Reorder Forecasting Progressive Web App built for real-world hardware stores, electrical suppliers, warehouses, and retail businesses — working seamlessly on both desktop and mobile browsers.
+**StockFlow** is an offline-first, zero-setup Inventory, Universal Bill Intelligence, QR/Barcode Scanner, GST Billing, Khata & Reorder Forecasting Progressive Web App built for **any shop** — Kirana & Grocery, Hardware & Tools, Cotton & Textile Mills, Pharmacy, Electronics, Auto Spares, or Wholesale — working seamlessly on both desktop and mobile browsers with full fractional unit support (`kg`, `mtr`, `ltr`, `bale`, `thaan`, `strip`, `pcs`).
 
 ---
 

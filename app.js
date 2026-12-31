@@ -103,9 +103,26 @@ function updateSidebarBadges() {
   pill.hidden = lowCount === 0;
 }
 
+const SHOP_PROFILES = {
+  general:     { label: 'General Retail',      sub: 'Any Shop · Inventory & Bills', defaultUnit: 'pcs',   sampleTitle: 'RETAIL STORE INVOICE' },
+  kirana:      { label: 'Kirana / Grocery',    sub: 'Kirana & Grocery Store',       defaultUnit: 'kg',    sampleTitle: 'KIRANA & GROCERY WHOLESALE BILL' },
+  hardware:    { label: 'Hardware & Tools',    sub: 'Hardware, Plumbing & Tools',   defaultUnit: 'pcs',   sampleTitle: 'HARDWARE & INDUSTRIAL TAX INVOICE' },
+  cotton:      { label: 'Cotton & Textile',    sub: 'Cotton, Fabric & Textile',     defaultUnit: 'mtr',   sampleTitle: 'COTTON & TEXTILE MILL INVOICE' },
+  pharmacy:    { label: 'Pharmacy & Medical',  sub: 'Pharmacy & Chemist',           defaultUnit: 'strip', sampleTitle: 'PHARMA DISTRIBUTOR INVOICE' },
+  electronics: { label: 'Electronics & Mobile',sub: 'Electronics & Accessories',    defaultUnit: 'pcs',   sampleTitle: 'ELECTRONICS WHOLESALE INVOICE' },
+  auto:        { label: 'Auto Spares',         sub: 'Auto Parts & Garage',          defaultUnit: 'pcs',   sampleTitle: 'AUTO SPARES TAX INVOICE' },
+};
+function getShopType() { return (state.settings && SHOP_PROFILES[state.settings.shopType]) ? state.settings.shopType : 'general'; }
+function getShopProfile() { return SHOP_PROFILES[getShopType()] || SHOP_PROFILES.general; }
 function getCurrency() { return (state.settings && state.settings.currency) ? state.settings.currency : '₹'; }
 function getLocale() { return (state.settings && state.settings.locale) ? state.settings.locale : 'en-IN'; }
 function getLowStockDefault() { const v = state.settings ? num(state.settings.lowStockDefault) : LOW_STOCK_DEFAULT; return v > 0 ? v : LOW_STOCK_DEFAULT; }
+function roundQty(n) { const v = num(n); return Math.round(v * 1000) / 1000; }
+function fmtQty(q, unit) { const r = roundQty(q); return unit ? `${r} ${unit}` : String(r); }
+function updateBrandProfile() {
+  const el = document.getElementById('brand-shop-sub');
+  if (el) el.textContent = getShopProfile().sub;
+}
 function applyCompactFlag() {
   try {
     const compact = window.SF && SF.getFlags().compactTables;
@@ -540,75 +557,139 @@ function printBarcodeLabels(products) {
   setTimeout(() => { pa.classList.add('hidden'); pa.innerHTML = ''; }, 1000);
 }
 
-/* 1-Click Realistic Hackathon Demo Showcase Dataset */
-function loadHackathonDemo() {
-  confirmDialog('Load realistic Hackathon Demo Shop dataset (12 real-world products, 7 days of sales/purchases/returns & khata)?', function () {
+/* 1-Click Realistic Demo Store Loader for ANY Shop Type (Kirana, Hardware, Cotton & Textile) */
+function loadShopDemo(shopType, skipConfirm) {
+  const type = SHOP_PROFILES[shopType] ? shopType : 'hardware';
+  const prof = SHOP_PROFILES[type];
+  const run = function () {
     const dayAgo = d => new Date(Date.now() - d * 86400000).toISOString();
-    state.products = [
-      { id: 'p-1', name: 'Solar Floodlight 50W IP66', sku: 'LT-5010', category: 'Lighting', unitPrice: 1250, costPrice: 890, quantity: 6, lowStockThreshold: 10, brand: 'Syska', barcode: 'LT5010', createdAt: dayAgo(30) },
-      { id: 'p-2', name: 'LED Panel Light 18W Cool White', sku: 'LT-1804', category: 'Lighting', unitPrice: 380, costPrice: 245, quantity: 44, lowStockThreshold: 15, brand: 'Philips', barcode: 'LT1804', createdAt: dayAgo(30) },
-      { id: 'p-3', name: 'Copper Wire 2.5mm FR (90m)', sku: 'EL-2501', category: 'Electrical', unitPrice: 1850, costPrice: 1420, quantity: 4, lowStockThreshold: 8, brand: 'Havells', barcode: 'EL2501', createdAt: dayAgo(28) },
-      { id: 'p-4', name: 'Modular Switch 16A Heavy Duty', sku: 'EL-1612', category: 'Electrical', unitPrice: 95, costPrice: 58, quantity: 128, lowStockThreshold: 30, brand: 'Anchor', barcode: 'EL1612', createdAt: dayAgo(25) },
-      { id: 'p-5', name: 'Hydraulic Floor Jack 2 Ton', sku: 'TL-2002', category: 'Tools', unitPrice: 2450, costPrice: 1780, quantity: 3, lowStockThreshold: 5, brand: 'Bosch', barcode: 'TL2002', createdAt: dayAgo(22) },
-      { id: 'p-6', name: 'Digital Clamp Multimeter', sku: 'TL-4409', category: 'Tools', unitPrice: 1650, costPrice: 1120, quantity: 11, lowStockThreshold: 5, brand: 'Fluke', barcode: 'TL4409', createdAt: dayAgo(20) },
-      { id: 'p-7', name: 'Portland Cement 50kg OPC', sku: 'HW-5050', category: 'Hardware', unitPrice: 410, costPrice: 345, quantity: 26, lowStockThreshold: 15, brand: 'UltraTech', barcode: 'HW5050', createdAt: dayAgo(18) },
-      { id: 'p-8', name: 'Silicone Sealant Clear 300ml', sku: 'HW-3008', category: 'Hardware', unitPrice: 280, costPrice: 185, quantity: 19, lowStockThreshold: 10, brand: 'Dow', barcode: 'HW3008', createdAt: dayAgo(16) },
-      { id: 'p-9', name: 'PVC Pressure Pipe 2in (10ft)', sku: 'PL-2010', category: 'Plumbing', unitPrice: 260, costPrice: 175, quantity: 0, lowStockThreshold: 10, brand: 'Astral', barcode: 'PL2010', createdAt: dayAgo(15) },
-      { id: 'p-10', name: 'Brass Gate Valve 1 Inch', sku: 'PL-1007', category: 'Plumbing', unitPrice: 460, costPrice: 310, quantity: 16, lowStockThreshold: 6, brand: 'Jaquar', barcode: 'PL1007', createdAt: dayAgo(14) },
-      { id: 'p-11', name: 'Ethernet Cable Cat6 10m', sku: 'NT-6010', category: 'Networking', unitPrice: 350, costPrice: 210, quantity: 22, lowStockThreshold: 8, brand: 'D-Link', barcode: 'NT6010', createdAt: dayAgo(12) },
-      { id: 'p-12', name: 'Thermal Receipt Roll 80mm', sku: 'OF-8080', category: 'Office', unitPrice: 65, costPrice: 38, quantity: 55, lowStockThreshold: 20, brand: 'Epson', barcode: 'OF8080', createdAt: dayAgo(10) },
-    ];
-    state.parties = [
-      { id: 'c-1', type: 'customer', name: 'Sharma Electricals & Contractors', phone: '98201 44510', gst: '27AABCS1429B1ZB', address: '18 Industrial Estate, Pune' },
-      { id: 'c-2', type: 'customer', name: 'Metro Builders Pvt Ltd', phone: '98112 77890', gst: '27AAECM8821K1Z9', address: '42 Ring Road, Mumbai' },
-      { id: 's-1', type: 'supplier', name: 'Apex Industrial Distributors', phone: '91234 56789', gst: '27AABCA9603R1ZM', address: '104 MIDC Warehouse, Thane' },
-      { id: 's-2', type: 'supplier', name: 'National Hardware Wholesale', phone: '93456 78120', gst: '27AAACN4412P1Z4', address: '77 Loha Mandi, Nashik' },
-    ];
-    state.serials = [
-      { id: 'sr-1', productId: 'p-5', serialNumber: 'BSH-2T-0091', status: 'in_stock' },
-      { id: 'sr-2', productId: 'p-5', serialNumber: 'BSH-2T-0092', status: 'in_stock' },
-      { id: 'sr-3', productId: 'p-5', serialNumber: 'BSH-2T-0093', status: 'sold' },
-      { id: 'sr-4', productId: 'p-6', serialNumber: 'FLK-CM-441', status: 'in_stock' },
-    ];
-    state.invoices = [
-      { id: 'inv-d1', mode: 'gst', invoiceNo: 'GST-1001', customerId: 'c-1', customerName: 'Sharma Electricals & Contractors', date: dayAgo(4), items: [{ productId: 'p-1', name: 'Solar Floodlight 50W IP66', qty: 6, unitPrice: 1250, gstRate: 18, discount: 0 }, { productId: 'p-3', name: 'Copper Wire 2.5mm FR (90m)', qty: 4, unitPrice: 1850, gstRate: 18, discount: 0 }], subtotal: 14900, gst: 2682, discountTotal: 0, total: 17582, status: 'paid' },
-      { id: 'inv-d2', mode: 'gst', invoiceNo: 'GST-1002', customerId: 'c-2', customerName: 'Metro Builders Pvt Ltd', date: dayAgo(1), items: [{ productId: 'p-7', name: 'Portland Cement 50kg OPC', qty: 14, unitPrice: 410, gstRate: 18, discount: 0 }, { productId: 'p-9', name: 'PVC Pressure Pipe 2in (10ft)', qty: 10, unitPrice: 260, gstRate: 18, discount: 0 }], subtotal: 8340, gst: 1501.2, discountTotal: 0, total: 9841.2, status: 'unpaid' },
-      { id: 'inv-d3', mode: 'gst', invoiceNo: 'GST-1003', customerId: 'c-1', customerName: 'Sharma Electricals & Contractors', date: dayAgo(0), items: [{ productId: 'p-2', name: 'LED Panel Light 18W Cool White', qty: 8, unitPrice: 380, gstRate: 18, discount: 0 }, { productId: 'p-5', name: 'Hydraulic Floor Jack 2 Ton', qty: 2, unitPrice: 2450, gstRate: 18, discount: 0 }], subtotal: 7940, gst: 1429.2, discountTotal: 0, total: 9369.2, status: 'paid' },
-    ];
-    state.purchases = [
-      { id: 'pur-d1', purchaseNo: 'PUR-401', supplierId: 's-1', supplierName: 'Apex Industrial Distributors', date: dayAgo(5), items: [{ productId: 'p-1', name: 'Solar Floodlight 50W IP66', qty: 12, unitCost: 890 }, { productId: 'p-3', name: 'Copper Wire 2.5mm FR (90m)', qty: 8, unitCost: 1420 }], total: 22040, note: 'Supplier stock-in' },
-      { id: 'pur-d2', purchaseNo: 'PUR-402', supplierId: 's-2', supplierName: 'National Hardware Wholesale', date: dayAgo(2), items: [{ productId: 'p-7', name: 'Portland Cement 50kg OPC', qty: 40, unitCost: 345 }, { productId: 'p-8', name: 'Silicone Sealant Clear 300ml', qty: 25, unitCost: 185 }], total: 18425, note: 'Monthly replenishment' },
-    ];
-    state.payments = [
-      { id: 'pay-d1', partyType: 'customer', partyId: 'c-1', invoiceId: 'inv-d1', amount: 17582, method: 'UPI', date: dayAgo(3), note: 'Invoice GST-1001' },
-      { id: 'pay-d2', partyType: 'supplier', partyId: 's-1', invoiceId: null, amount: 15000, method: 'Bank Transfer', date: dayAgo(2), note: 'Part payment PUR-401' },
-    ];
-    state.returns = [];
-    state.manualSales = [];
-    state.transactions = [
-      { id: 'tx-d1', batchId: 'b-d1', type: 'deduct', productId: 'p-2', productName: 'LED Panel Light 18W Cool White', quantity: 8, serialNumbers: [], source: 'invoice', note: 'Sale · GST-1003', date: dayAgo(0) },
-      { id: 'tx-d2', batchId: 'b-d1', type: 'deduct', productId: 'p-5', productName: 'Hydraulic Floor Jack 2 Ton', quantity: 2, serialNumbers: ['BSH-2T-0093'], source: 'invoice', note: 'Sale · GST-1003', date: dayAgo(0) },
-      { id: 'tx-d3', batchId: 'b-d2', type: 'deduct', productId: 'p-7', productName: 'Portland Cement 50kg OPC', quantity: 14, serialNumbers: [], source: 'invoice', note: 'Sale · GST-1002', date: dayAgo(1) },
-      { id: 'tx-d4', batchId: 'b-d2', type: 'deduct', productId: 'p-9', productName: 'PVC Pressure Pipe 2in (10ft)', quantity: 10, serialNumbers: [], source: 'invoice', note: 'Sale · GST-1002', date: dayAgo(1) },
-      { id: 'tx-d5', batchId: 'b-d3', type: 'add', productId: 'p-7', productName: 'Portland Cement 50kg OPC', quantity: 40, serialNumbers: [], source: 'purchase', note: 'Purchase · PUR-402', date: dayAgo(2) },
-      { id: 'tx-d6', batchId: 'b-d3', type: 'add', productId: 'p-8', productName: 'Silicone Sealant Clear 300ml', quantity: 25, serialNumbers: [], source: 'purchase', note: 'Purchase · PUR-402', date: dayAgo(2) },
-      { id: 'tx-d7', batchId: 'b-d4', type: 'deduct', productId: 'p-1', productName: 'Solar Floodlight 50W IP66', quantity: 6, serialNumbers: [], source: 'bill', note: 'Counter dispatch bill', date: dayAgo(3) },
-      { id: 'tx-d8', batchId: 'b-d5', type: 'deduct', productId: 'p-3', productName: 'Copper Wire 2.5mm FR (90m)', quantity: 4, serialNumbers: [], source: 'invoice', note: 'Sale · GST-1001', date: dayAgo(4) },
-      { id: 'tx-d9', batchId: 'b-d6', type: 'add', productId: 'p-1', productName: 'Solar Floodlight 50W IP66', quantity: 12, serialNumbers: [], source: 'bill', note: 'Purchase · PUR-401', date: dayAgo(5) },
-      { id: 'tx-d10', batchId: 'b-d6', type: 'add', productId: 'p-3', productName: 'Copper Wire 2.5mm FR (90m)', quantity: 8, serialNumbers: [], source: 'bill', note: 'Purchase · PUR-401', date: dayAgo(5) },
-    ];
-    // Sign the demo chain asynchronously so Audit Verification passes 10/10!
+    state.settings = Object.assign({}, state.settings || {}, { shopType: type });
+    if (type === 'kirana') {
+      state.products = [
+        { id: 'k-1', name: 'Tata Sampann Toor Dal 1kg', sku: 'KR-DAL01', category: 'Pulses & Grains', unit: 'kg', unitPrice: 175, costPrice: 142, quantity: 34.5, lowStockThreshold: 10, brand: 'Tata Sampann', barcode: '8904043901015', createdAt: dayAgo(25) },
+        { id: 'k-2', name: 'Aashirvaad Shudh Chakki Atta 10kg', sku: 'KR-ATT10', category: 'Flour & Atta', unit: 'bag', unitPrice: 445, costPrice: 385, quantity: 18, lowStockThreshold: 8, brand: 'ITC', barcode: '8901725121013', createdAt: dayAgo(25) },
+        { id: 'k-3', name: 'Fortune Kachi Ghani Mustard Oil 1L', sku: 'KR-OIL01', category: 'Edible Oils', unit: 'ltr', unitPrice: 168, costPrice: 142, quantity: 42, lowStockThreshold: 12, brand: 'Fortune', barcode: '8906007280121', createdAt: dayAgo(22) },
+        { id: 'k-4', name: 'India Gate Basmati Rice Classic', sku: 'KR-RIC05', category: 'Pulses & Grains', unit: 'kg', unitPrice: 138, costPrice: 112, quantity: 62.5, lowStockThreshold: 15, brand: 'India Gate', barcode: '8901512910052', createdAt: dayAgo(20) },
+        { id: 'k-5', name: 'Loose Refined Sugar (Cheeni)', sku: 'KR-SUG01', category: 'Essentials', unit: 'kg', unitPrice: 46, costPrice: 39, quantity: 8.5, lowStockThreshold: 15, brand: 'Local Mill', barcode: 'KR-SUG01', createdAt: dayAgo(18) },
+        { id: 'k-6', name: 'Amul Pasteurised Butter 500g', sku: 'KR-BUT05', category: 'Dairy', unit: 'pkt', unitPrice: 285, costPrice: 252, quantity: 4, lowStockThreshold: 6, brand: 'Amul', barcode: '8901262010023', createdAt: dayAgo(15) },
+        { id: 'k-7', name: 'Tata Tea Gold 500g Pack', sku: 'KR-TEA05', category: 'Beverages', unit: 'pkt', unitPrice: 310, costPrice: 262, quantity: 22, lowStockThreshold: 8, brand: 'Tata Tea', barcode: '8901052002504', createdAt: dayAgo(14) },
+        { id: 'k-8', name: 'Surf Excel Easy Wash 1kg', sku: 'KR-DET01', category: 'Home Care', unit: 'pkt', unitPrice: 142, costPrice: 118, quantity: 0, lowStockThreshold: 10, brand: 'HUL', barcode: '8901030865015', createdAt: dayAgo(12) },
+      ];
+      state.parties = [
+        { id: 'c-1', type: 'customer', name: 'Verma Family Provision Account', phone: '98101 22334', gst: '', address: 'Sector 14, Main Market' },
+        { id: 's-1', type: 'supplier', name: 'Bansal FMCG & Grain Mandi', phone: '98220 11223', gst: '07AABCB4412D1Z2', address: 'Naya Bazar Wholesale Yard' },
+      ];
+      state.invoices = [
+        { id: 'inv-k1', mode: 'nongst', invoiceNo: 'NG-2001', customerId: 'c-1', customerName: 'Verma Family Provision Account', date: dayAgo(1), items: [{ productId: 'k-1', name: 'Tata Sampann Toor Dal 1kg', qty: 2.5, unitPrice: 175, gstRate: 0, discount: 0 }, { productId: 'k-5', name: 'Loose Refined Sugar (Cheeni)', qty: 5, unitPrice: 46, gstRate: 0, discount: 0 }], subtotal: 667.5, gst: 0, discountTotal: 0, total: 667.5, status: 'paid' },
+      ];
+      state.purchases = [
+        { id: 'pur-k1', purchaseNo: 'PUR-101', supplierId: 's-1', supplierName: 'Bansal FMCG & Grain Mandi', date: dayAgo(3), items: [{ productId: 'k-1', name: 'Tata Sampann Toor Dal 1kg', qty: 40, unitCost: 142 }, { productId: 'k-4', name: 'India Gate Basmati Rice Classic', qty: 75, unitCost: 112 }], total: 14080, note: 'Weekly Mandi Restock' },
+      ];
+      state.payments = [{ id: 'pay-k1', partyType: 'customer', partyId: 'c-1', invoiceId: 'inv-k1', amount: 667.5, method: 'UPI', date: dayAgo(1), note: 'Bill NG-2001' }];
+      state.serials = []; state.returns = []; state.manualSales = [];
+      state.transactions = [
+        { id: 'tx-k1', batchId: 'b-k1', type: 'deduct', productId: 'k-1', productName: 'Tata Sampann Toor Dal 1kg', quantity: 2.5, serialNumbers: [], source: 'invoice', note: 'Sale · NG-2001', date: dayAgo(1) },
+        { id: 'tx-k2', batchId: 'b-k1', type: 'deduct', productId: 'k-5', productName: 'Loose Refined Sugar (Cheeni)', quantity: 5, serialNumbers: [], source: 'invoice', note: 'Sale · NG-2001', date: dayAgo(1) },
+        { id: 'tx-k3', batchId: 'b-k2', type: 'add', productId: 'k-1', productName: 'Tata Sampann Toor Dal 1kg', quantity: 40, serialNumbers: [], source: 'purchase', note: 'Purchase · PUR-101', date: dayAgo(3) },
+        { id: 'tx-k4', batchId: 'b-k2', type: 'add', productId: 'k-4', productName: 'India Gate Basmati Rice Classic', quantity: 75, serialNumbers: [], source: 'purchase', note: 'Purchase · PUR-101', date: dayAgo(3) },
+      ];
+    } else if (type === 'cotton') {
+      state.products = [
+        { id: 'ct-1', name: 'Pure Cotton Poplin White 60x60 120gsm', sku: 'CT-POP60', category: 'Cotton Fabrics', unit: 'mtr', unitPrice: 145, costPrice: 108, quantity: 245.5, lowStockThreshold: 50, brand: 'Arvind Mills', barcode: 'CTPOP60W', createdAt: dayAgo(28) },
+        { id: 'ct-2', name: 'Cambric Cotton Printed 44in 110gsm', sku: 'CT-CAM44', category: 'Cotton Fabrics', unit: 'mtr', unitPrice: 165, costPrice: 122, quantity: 118.25, lowStockThreshold: 40, brand: 'Raymond Textile', barcode: 'CTCAM44P', createdAt: dayAgo(25) },
+        { id: 'ct-3', name: 'Raw Cotton Shankar-6 Grade A', sku: 'CT-RAW06', category: 'Raw Cotton', unit: 'bale', unitPrice: 28500, costPrice: 25200, quantity: 6, lowStockThreshold: 4, brand: 'Gujarat Ginning', barcode: 'CTRAW06A', createdAt: dayAgo(24) },
+        { id: 'ct-4', name: 'Combed Cotton Yarn 40s Count', sku: 'CT-YRN40', category: 'Cotton Yarn', unit: 'kg', unitPrice: 315, costPrice: 268, quantity: 84.5, lowStockThreshold: 25, brand: 'Vardhman', barcode: 'CTYRN40S', createdAt: dayAgo(20) },
+        { id: 'ct-5', name: 'Combed Cotton Yarn 60s Count', sku: 'CT-YRN60', category: 'Cotton Yarn', unit: 'kg', unitPrice: 395, costPrice: 340, quantity: 12, lowStockThreshold: 20, brand: 'Vardhman', barcode: 'CTYRN60S', createdAt: dayAgo(18) },
+        { id: 'ct-6', name: 'Muslin Malmal Bleach Thaan (20m)', sku: 'CT-MAL20', category: 'Thaan & Rolls', unit: 'thaan', unitPrice: 1950, costPrice: 1520, quantity: 14, lowStockThreshold: 5, brand: 'Surat Looms', barcode: 'CTMAL20T', createdAt: dayAgo(16) },
+        { id: 'ct-7', name: 'Handloom Khadi Natural 150gsm', sku: 'CT-KHD15', category: 'Khadi & Linen', unit: 'mtr', unitPrice: 230, costPrice: 175, quantity: 36.75, lowStockThreshold: 20, brand: 'Khadi Gramodyog', barcode: 'CTKHD150', createdAt: dayAgo(14) },
+        { id: 'ct-8', name: 'Mercerized Sewing Thread Cone 5000m', sku: 'CT-THR05', category: 'Accessories', unit: 'cone', unitPrice: 95, costPrice: 68, quantity: 0, lowStockThreshold: 15, brand: 'Coats', barcode: 'CTTHR500', createdAt: dayAgo(12) },
+      ];
+      state.parties = [
+        { id: 'c-1', type: 'customer', name: 'Mehta Garments & Boutique', phone: '98250 66771', gst: '24AABCM7721E1Z4', address: 'Ring Road Textile Market, Surat' },
+        { id: 's-1', type: 'supplier', name: 'Ahmedabad Cotton Spinning Mills', phone: '98980 44112', gst: '24AAACA9012B1Z9', address: 'Naroda GIDC, Ahmedabad' },
+      ];
+      state.invoices = [
+        { id: 'inv-ct1', mode: 'gst', invoiceNo: 'GST-3001', customerId: 'c-1', customerName: 'Mehta Garments & Boutique', date: dayAgo(1), items: [{ productId: 'ct-1', name: 'Pure Cotton Poplin White 60x60 120gsm', qty: 42.5, unitPrice: 145, gstRate: 5, discount: 0 }, { productId: 'ct-4', name: 'Combed Cotton Yarn 40s Count', qty: 15.5, unitPrice: 315, gstRate: 5, discount: 0 }], subtotal: 11045, gst: 552.25, discountTotal: 0, total: 11597.25, status: 'paid' },
+      ];
+      state.purchases = [
+        { id: 'pur-ct1', purchaseNo: 'PUR-301', supplierId: 's-1', supplierName: 'Ahmedabad Cotton Spinning Mills', date: dayAgo(4), items: [{ productId: 'ct-1', name: 'Pure Cotton Poplin White 60x60 120gsm', qty: 300, unitCost: 108 }, { productId: 'ct-3', name: 'Raw Cotton Shankar-6 Grade A', qty: 8, unitCost: 25200 }], total: 234000, note: 'Mill Lot Dispatch #88' },
+      ];
+      state.payments = [{ id: 'pay-ct1', partyType: 'customer', partyId: 'c-1', invoiceId: 'inv-ct1', amount: 11597.25, method: 'Bank Transfer', date: dayAgo(1), note: 'GST-3001' }];
+      state.serials = []; state.returns = []; state.manualSales = [];
+      state.transactions = [
+        { id: 'tx-ct1', batchId: 'b-ct1', type: 'deduct', productId: 'ct-1', productName: 'Pure Cotton Poplin White 60x60 120gsm', quantity: 42.5, serialNumbers: [], source: 'invoice', note: 'Sale · GST-3001', date: dayAgo(1) },
+        { id: 'tx-ct2', batchId: 'b-ct1', type: 'deduct', productId: 'ct-4', productName: 'Combed Cotton Yarn 40s Count', quantity: 15.5, serialNumbers: [], source: 'invoice', note: 'Sale · GST-3001', date: dayAgo(1) },
+        { id: 'tx-ct3', batchId: 'b-ct2', type: 'add', productId: 'ct-1', productName: 'Pure Cotton Poplin White 60x60 120gsm', quantity: 300, serialNumbers: [], source: 'purchase', note: 'Purchase · PUR-301', date: dayAgo(4) },
+      ];
+    } else {
+      state.products = [
+        { id: 'p-1', name: 'Solar Floodlight 50W IP66', sku: 'LT-5010', category: 'Lighting', unit: 'pcs', unitPrice: 1250, costPrice: 890, quantity: 6, lowStockThreshold: 10, brand: 'Syska', barcode: 'LT5010', createdAt: dayAgo(30) },
+        { id: 'p-2', name: 'LED Panel Light 18W Cool White', sku: 'LT-1804', category: 'Lighting', unit: 'pcs', unitPrice: 380, costPrice: 245, quantity: 44, lowStockThreshold: 15, brand: 'Philips', barcode: 'LT1804', createdAt: dayAgo(30) },
+        { id: 'p-3', name: 'Copper Wire 2.5mm FR (90m)', sku: 'EL-2501', category: 'Electrical', unit: 'coil', unitPrice: 1850, costPrice: 1420, quantity: 4, lowStockThreshold: 8, brand: 'Havells', barcode: 'EL2501', createdAt: dayAgo(28) },
+        { id: 'p-4', name: 'Modular Switch 16A Heavy Duty', sku: 'EL-1612', category: 'Electrical', unit: 'pcs', unitPrice: 95, costPrice: 58, quantity: 128, lowStockThreshold: 30, brand: 'Anchor', barcode: 'EL1612', createdAt: dayAgo(25) },
+        { id: 'p-5', name: 'Hydraulic Floor Jack 2 Ton', sku: 'TL-2002', category: 'Tools', unit: 'pcs', unitPrice: 2450, costPrice: 1780, quantity: 3, lowStockThreshold: 5, brand: 'Bosch', barcode: 'TL2002', createdAt: dayAgo(22) },
+        { id: 'p-6', name: 'Digital Clamp Multimeter', sku: 'TL-4409', category: 'Tools', unit: 'pcs', unitPrice: 1650, costPrice: 1120, quantity: 11, lowStockThreshold: 5, brand: 'Fluke', barcode: 'TL4409', createdAt: dayAgo(20) },
+        { id: 'p-7', name: 'Portland Cement 50kg OPC', sku: 'HW-5050', category: 'Hardware', unit: 'bag', unitPrice: 410, costPrice: 345, quantity: 26, lowStockThreshold: 15, brand: 'UltraTech', barcode: 'HW5050', createdAt: dayAgo(18) },
+        { id: 'p-8', name: 'Silicone Sealant Clear 300ml', sku: 'HW-3008', category: 'Hardware', unit: 'tube', unitPrice: 280, costPrice: 185, quantity: 19, lowStockThreshold: 10, brand: 'Dow', barcode: 'HW3008', createdAt: dayAgo(16) },
+        { id: 'p-9', name: 'PVC Pressure Pipe 2in (10ft)', sku: 'PL-2010', category: 'Plumbing', unit: 'pcs', unitPrice: 260, costPrice: 175, quantity: 0, lowStockThreshold: 10, brand: 'Astral', barcode: 'PL2010', createdAt: dayAgo(15) },
+        { id: 'p-10', name: 'Brass Gate Valve 1 Inch', sku: 'PL-1007', category: 'Plumbing', unit: 'pcs', unitPrice: 460, costPrice: 310, quantity: 16, lowStockThreshold: 6, brand: 'Jaquar', barcode: 'PL1007', createdAt: dayAgo(14) },
+        { id: 'p-11', name: 'Ethernet Cable Cat6 10m', sku: 'NT-6010', category: 'Networking', unit: 'roll', unitPrice: 350, costPrice: 210, quantity: 22, lowStockThreshold: 8, brand: 'D-Link', barcode: 'NT6010', createdAt: dayAgo(12) },
+        { id: 'p-12', name: 'Thermal Receipt Roll 80mm', sku: 'OF-8080', category: 'Office', unit: 'roll', unitPrice: 65, costPrice: 38, quantity: 55, lowStockThreshold: 20, brand: 'Epson', barcode: 'OF8080', createdAt: dayAgo(10) },
+      ];
+      state.parties = [
+        { id: 'c-1', type: 'customer', name: 'Sharma Electricals & Contractors', phone: '98201 44510', gst: '27AABCS1429B1ZB', address: '18 Industrial Estate, Pune' },
+        { id: 'c-2', type: 'customer', name: 'Metro Builders Pvt Ltd', phone: '98112 77890', gst: '27AAECM8821K1Z9', address: '42 Ring Road, Mumbai' },
+        { id: 's-1', type: 'supplier', name: 'Apex Industrial Distributors', phone: '91234 56789', gst: '27AABCA9603R1ZM', address: '104 MIDC Warehouse, Thane' },
+        { id: 's-2', type: 'supplier', name: 'National Hardware Wholesale', phone: '93456 78120', gst: '27AAACN4412P1Z4', address: '77 Loha Mandi, Nashik' },
+      ];
+      state.serials = [
+        { id: 'sr-1', productId: 'p-5', serialNumber: 'BSH-2T-0091', status: 'in_stock' },
+        { id: 'sr-2', productId: 'p-5', serialNumber: 'BSH-2T-0092', status: 'in_stock' },
+        { id: 'sr-3', productId: 'p-5', serialNumber: 'BSH-2T-0093', status: 'sold' },
+        { id: 'sr-4', productId: 'p-6', serialNumber: 'FLK-CM-441', status: 'in_stock' },
+      ];
+      state.invoices = [
+        { id: 'inv-d1', mode: 'gst', invoiceNo: 'GST-1001', customerId: 'c-1', customerName: 'Sharma Electricals & Contractors', date: dayAgo(4), items: [{ productId: 'p-1', name: 'Solar Floodlight 50W IP66', qty: 6, unitPrice: 1250, gstRate: 18, discount: 0 }, { productId: 'p-3', name: 'Copper Wire 2.5mm FR (90m)', qty: 4, unitPrice: 1850, gstRate: 18, discount: 0 }], subtotal: 14900, gst: 2682, discountTotal: 0, total: 17582, status: 'paid' },
+        { id: 'inv-d2', mode: 'gst', invoiceNo: 'GST-1002', customerId: 'c-2', customerName: 'Metro Builders Pvt Ltd', date: dayAgo(1), items: [{ productId: 'p-7', name: 'Portland Cement 50kg OPC', qty: 14, unitPrice: 410, gstRate: 18, discount: 0 }, { productId: 'p-9', name: 'PVC Pressure Pipe 2in (10ft)', qty: 10, unitPrice: 260, gstRate: 18, discount: 0 }], subtotal: 8340, gst: 1501.2, discountTotal: 0, total: 9841.2, status: 'unpaid' },
+        { id: 'inv-d3', mode: 'gst', invoiceNo: 'GST-1003', customerId: 'c-1', customerName: 'Sharma Electricals & Contractors', date: dayAgo(0), items: [{ productId: 'p-2', name: 'LED Panel Light 18W Cool White', qty: 8, unitPrice: 380, gstRate: 18, discount: 0 }, { productId: 'p-5', name: 'Hydraulic Floor Jack 2 Ton', qty: 2, unitPrice: 2450, gstRate: 18, discount: 0 }], subtotal: 7940, gst: 1429.2, discountTotal: 0, total: 9369.2, status: 'paid' },
+      ];
+      state.purchases = [
+        { id: 'pur-d1', purchaseNo: 'PUR-401', supplierId: 's-1', supplierName: 'Apex Industrial Distributors', date: dayAgo(5), items: [{ productId: 'p-1', name: 'Solar Floodlight 50W IP66', qty: 12, unitCost: 890 }, { productId: 'p-3', name: 'Copper Wire 2.5mm FR (90m)', qty: 8, unitCost: 1420 }], total: 22040, note: 'Supplier stock-in' },
+        { id: 'pur-d2', purchaseNo: 'PUR-402', supplierId: 's-2', supplierName: 'National Hardware Wholesale', date: dayAgo(2), items: [{ productId: 'p-7', name: 'Portland Cement 50kg OPC', qty: 40, unitCost: 345 }, { productId: 'p-8', name: 'Silicone Sealant Clear 300ml', qty: 25, unitCost: 185 }], total: 18425, note: 'Monthly replenishment' },
+      ];
+      state.payments = [
+        { id: 'pay-d1', partyType: 'customer', partyId: 'c-1', invoiceId: 'inv-d1', amount: 17582, method: 'UPI', date: dayAgo(3), note: 'Invoice GST-1001' },
+        { id: 'pay-d2', partyType: 'supplier', partyId: 's-1', invoiceId: null, amount: 15000, method: 'Bank Transfer', date: dayAgo(2), note: 'Part payment PUR-401' },
+      ];
+      state.returns = []; state.manualSales = [];
+      state.transactions = [
+        { id: 'tx-d1', batchId: 'b-d1', type: 'deduct', productId: 'p-2', productName: 'LED Panel Light 18W Cool White', quantity: 8, serialNumbers: [], source: 'invoice', note: 'Sale · GST-1003', date: dayAgo(0) },
+        { id: 'tx-d2', batchId: 'b-d1', type: 'deduct', productId: 'p-5', productName: 'Hydraulic Floor Jack 2 Ton', quantity: 2, serialNumbers: ['BSH-2T-0093'], source: 'invoice', note: 'Sale · GST-1003', date: dayAgo(0) },
+        { id: 'tx-d3', batchId: 'b-d2', type: 'deduct', productId: 'p-7', productName: 'Portland Cement 50kg OPC', quantity: 14, serialNumbers: [], source: 'invoice', note: 'Sale · GST-1002', date: dayAgo(1) },
+        { id: 'tx-d4', batchId: 'b-d2', type: 'deduct', productId: 'p-9', productName: 'PVC Pressure Pipe 2in (10ft)', quantity: 10, serialNumbers: [], source: 'invoice', note: 'Sale · GST-1002', date: dayAgo(1) },
+        { id: 'tx-d5', batchId: 'b-d3', type: 'add', productId: 'p-7', productName: 'Portland Cement 50kg OPC', quantity: 40, serialNumbers: [], source: 'purchase', note: 'Purchase · PUR-402', date: dayAgo(2) },
+        { id: 'tx-d6', batchId: 'b-d3', type: 'add', productId: 'p-8', productName: 'Silicone Sealant Clear 300ml', quantity: 25, serialNumbers: [], source: 'purchase', note: 'Purchase · PUR-402', date: dayAgo(2) },
+        { id: 'tx-d7', batchId: 'b-d4', type: 'deduct', productId: 'p-1', productName: 'Solar Floodlight 50W IP66', quantity: 6, serialNumbers: [], source: 'bill', note: 'Counter dispatch bill', date: dayAgo(3) },
+        { id: 'tx-d8', batchId: 'b-d5', type: 'deduct', productId: 'p-3', productName: 'Copper Wire 2.5mm FR (90m)', quantity: 4, serialNumbers: [], source: 'invoice', note: 'Sale · GST-1001', date: dayAgo(4) },
+        { id: 'tx-d9', batchId: 'b-d6', type: 'add', productId: 'p-1', productName: 'Solar Floodlight 50W IP66', quantity: 12, serialNumbers: [], source: 'bill', note: 'Purchase · PUR-401', date: dayAgo(5) },
+        { id: 'tx-d10', batchId: 'b-d6', type: 'add', productId: 'p-3', productName: 'Copper Wire 2.5mm FR (90m)', quantity: 8, serialNumbers: [], source: 'bill', note: 'Purchase · PUR-401', date: dayAgo(5) },
+      ];
+    }
     (async function () {
       if (window.SF && SF.signTransaction) {
         const rev = state.transactions.slice().reverse();
         for (let i = 0; i < rev.length; i++) await SF.signTransaction(rev[i], i > 0 ? rev[i - 1] : null);
       }
+      updateBrandProfile();
       saveState();
       setPage('dashboard');
-      toast('Hackathon Demo Showcase loaded (12 products, 7-day analytics & forecast ready)', 'success');
+      toast(`${prof.label} Demo loaded (${state.products.length} products, sales & SHA-256 audit ready)`, 'success');
     })();
-  });
+  };
+  if (skipConfirm || state.products.length === 0) run();
+  else confirmDialog(`Load realistic ${prof.label} demo dataset? This replaces current local items.`, run);
 }
+function loadHackathonDemo() { loadShopDemo('hardware'); }
 
 function renderDashboard() {
   const totalSkus = state.products.length;
@@ -648,10 +729,15 @@ function renderDashboard() {
   const topCats = Object.values(catMap).sort((a, b) => b.value - a.value).slice(0, 5);
   const maxCatVal = topCats.length ? Math.max(topCats[0].value, 1) : 1;
 
+  updateBrandProfile();
+  const shopProf = getShopProfile();
   let html = `<div class="dash-hero">
     <div>
-      <h2>${greet}${uname}</h2>
-      <p>${todayPretty} · ${totalSkus} products · ${totalUnits.toLocaleString()} units tracked</p>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <h2>${greet}${uname}</h2>
+        <button type="button" class="shop-pill" data-action="nav-settings" title="Switch shop type (Kirana, Hardware, Cotton, Pharmacy...)">${esc(shopProf.label)}</button>
+      </div>
+      <p>${todayPretty} · ${totalSkus} products · ${roundQty(totalUnits).toLocaleString()} total stock</p>
     </div>
     <div class="dash-hero-actions">
       <button class="btn btn-soft-success" data-action="goto-add-bill"><span class="ic">${IC.plus}</span> Bill In (Add)</button>
@@ -659,6 +745,27 @@ function renderDashboard() {
       <button class="btn btn-primary" data-action="goto-invoice"><span class="ic">${IC.receipt}</span> New Invoice</button>
     </div>
   </div>`;
+
+  if (totalSkus === 0) {
+    html += `<div class="card" style="margin-bottom:16px">
+      <h3><span>Built for Any Shop — Start in 1 Click</span><button type="button" class="btn btn-sm btn-primary" data-action="goto-add-bill"><span class="ic">${IC.scan}</span> Upload Your First Bill</button></h3>
+      <p class="hint" style="margin:-4px 0 12px">Works for Kirana, Hardware, Cotton &amp; Textile, Pharmacy, Electronics, or Wholesale — supports fractional kg/mtr/ltr units, GST &amp; Non-GST bills, and universal bill scanning.</p>
+      <div class="starter-grid">
+        <button type="button" class="starter-card" data-action="load-shop-demo" data-shop="kirana">
+          <strong>Kirana / Grocery Shop</strong>
+          <span>Dal, Atta, Oil, Sugar with fractional kg/ltr/pkt tracking</span>
+        </button>
+        <button type="button" class="starter-card" data-action="load-shop-demo" data-shop="hardware">
+          <strong>Hardware &amp; Tools Shop</strong>
+          <span>Tools, Wire, Pipes, Cement with serials &amp; GST invoices</span>
+        </button>
+        <button type="button" class="starter-card" data-action="load-shop-demo" data-shop="cotton">
+          <strong>Cotton &amp; Textile Store</strong>
+          <span>Poplin, Yarn, Bales &amp; Thaans with mtr/kg/bale/thaan units</span>
+        </button>
+      </div>
+    </div>`;
+  }
 
   html += `<div class="stat-mini">
     <div class="card stat-card clickable" data-action="nav-stock">
@@ -741,7 +848,7 @@ function renderDashboard() {
       html += `<div class="list-row">
         <div class="grow">
           <div class="strong">${esc(p.name)}</div>
-          <div class="mono muted" style="font-size:11.5px">${esc(p.sku || '—')} · ${p.quantity} / ${p.lowStockThreshold}</div>
+          <div class="mono muted" style="font-size:11.5px">${esc(p.sku || '—')} · ${fmtQty(p.quantity, p.unit)} / ${p.lowStockThreshold}</div>
         </div>
         <div style="display:flex;align-items:center;gap:8px">
           <span class="badge ${st.cls}"><span class="dot ${p.quantity <= 0 ? 'dot-out' : 'dot-low'}"></span>${st.label}</span>
@@ -945,7 +1052,7 @@ function stockRowsHtml(rows) {
         <div class="qty-cell">
           <div class="qty-stepper">
             <button type="button" class="qty-step-btn" data-action="stock-step" data-id="${p.id}" data-delta="-1" title="Deduct 1">−</button>
-            <span class="qty-step-val">${q}</span>
+            <span class="qty-step-val">${roundQty(q)}${p.unit ? `<span class="qty-unit">${esc(p.unit)}</span>` : ''}</span>
             <button type="button" class="qty-step-btn" data-action="stock-step" data-id="${p.id}" data-delta="1" title="Add 1">+</button>
           </div>
           <div class="qty-meter"><div class="qty-meter-fill" style="width:${fillPct}%;background:${fillCol}"></div></div>
@@ -1047,10 +1154,10 @@ function downloadBlob(content, filename, mime) {
 
 function exportStockCsv() {
   const rows = getFilteredSortedStock('');
-  const hdr = ['SKU', 'Product Name', 'Category', 'Quantity', 'Low Stock Alert', 'Status', 'Unit Price', 'Cost Price', 'Stock Value', 'Part Number', 'Brand', 'Barcode'];
+  const hdr = ['SKU', 'Product Name', 'Category', 'Quantity', 'Unit', 'Low Stock Alert', 'Status', 'Unit Price', 'Cost Price', 'Stock Value', 'Part / Lot No', 'Brand', 'Barcode'];
   const escCsv = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
   const lines = [hdr.map(escCsv).join(',')].concat(rows.map(p => [
-    p.sku || '', p.name || '', p.category || 'General', p.quantity || 0, p.lowStockThreshold || 0,
+    p.sku || '', p.name || '', p.category || 'General', roundQty(p.quantity || 0), p.unit || getShopProfile().defaultUnit, p.lowStockThreshold || 0,
     stockStatus(p).label, num(p.unitPrice).toFixed(2), num(p.costPrice).toFixed(2),
     (num(p.quantity) * num(p.unitPrice)).toFixed(2), p.partNumber || '', p.brand || '', p.barcode || ''
   ].map(escCsv).join(',')));
@@ -1065,13 +1172,14 @@ async function exportStockExcel() {
       SKU: p.sku || '',
       'Product Name': p.name || '',
       Category: p.category || 'General',
-      Quantity: p.quantity || 0,
+      Quantity: roundQty(p.quantity || 0),
+      Unit: p.unit || getShopProfile().defaultUnit,
       'Low Stock Alert': p.lowStockThreshold || 0,
       Status: stockStatus(p).label,
       'Unit Price': num(p.unitPrice),
       'Cost Price': num(p.costPrice),
       'Stock Value': +(num(p.quantity) * num(p.unitPrice)).toFixed(2),
-      'Part Number': p.partNumber || '',
+      'Part / Lot No': p.partNumber || '',
       Brand: p.brand || '',
       Barcode: p.barcode || '',
     }));
@@ -1088,13 +1196,13 @@ async function exportStockExcel() {
 
 function downloadCsvTemplate() {
   const sample = [
-    'SKU,Product Name,Category,Quantity,Unit Price,Cost Price,Brand',
-    'STL-0001,Steel Rod 12mm,Raw Material,40,85,68,Tata',
-    'EL-0101,LED Bulb 9W Cool White,Electrical,50,120,85,Philips',
-    'BRN-0044,Brass Nut M8,Hardware,100,12,8,Generic',
+    'SKU,Product Name,Category,Quantity,Unit,Unit Price,Cost Price,Brand',
+    'KR-DAL01,Tata Sampann Toor Dal 1kg,Kirana,25.5,kg,175,142,Tata',
+    'CT-POP60,Pure Cotton Poplin White 60x60,Textile,120.5,mtr,145,108,Arvind',
+    'HW-12MM,Steel Rod 12mm,Hardware,40,pcs,85,68,Tata',
   ].join('\r\n');
   downloadBlob(sample, 'stockflow_template.csv', 'text/csv;charset=utf-8');
-  toast('📄 Template downloaded — edit in Excel and upload in Add Stock!', 'success');
+  toast('📄 Universal Template downloaded — works for Kirana, Cotton, Hardware & any shop!', 'success');
 }
 
 /* debounced live stock search — updates only the table (input keeps focus) */
@@ -1232,9 +1340,9 @@ function renderAddStock() {
         </div>
       </div>
       <div class="field">
-        <label>Step 2 · How many units arrived? *</label>
-        <input id="manual-qty" type="number" min="1" step="1" value="1" required inputmode="numeric">
-        <p class="hint">Whole number, e.g. 10</p>
+        <label>Step 2 · How much stock arrived? *</label>
+        <input id="manual-qty" type="number" min="0.01" step="any" value="1" required inputmode="decimal">
+        <p class="hint">Supports whole or decimal units (e.g. 10 pcs, 2.5 kg, 12.75 mtr)</p>
       </div>
       <div class="field">
         <label>Note (optional)</label>
@@ -1459,18 +1567,20 @@ function runSampleBillTest(mode) {
   ctx.fillText('MRP', 710, y0 + 27);
   ctx.fillText('Amount', 860, y0 + 27);
 
+  const shopType = getShopType();
+  const defaults = shopType === 'kirana'
+    ? [['1', 'Tata Sampann Toor Dal 1kg', '12', '175.00'], ['2', 'Fortune Mustard Oil 1L', '8', '168.00'], ['3', 'Aashirvaad Atta 10kg', '5', '445.00']]
+    : shopType === 'cotton'
+      ? [['1', 'Pure Cotton Poplin White 60x60', '25', '145.00'], ['2', 'Combed Cotton Yarn 40s Count', '10', '315.00'], ['3', 'Muslin Malmal Bleach Thaan', '4', '1950.00']]
+      : [['1', 'Steel Rod 12mm', '15', '85.00'], ['2', 'Copper Wire 1.5mm', '8', '220.00'], ['3', 'LED Bulb 9W Cool White', '20', '120.00']];
   const sampleProds = state.products.slice(0, 3);
   const rows = isDeduct
-    ? (sampleProds.length ? sampleProds.map((p, idx) => [String(idx + 1), p.name, String(Math.max(1, Math.min(3, Math.floor((p.quantity || 2) / 2) || 1))), num(p.unitPrice || 100).toFixed(2)]) : [
-        ['1', 'Steel Rod 12mm', '4', '85.00'],
-        ['2', 'Copper Wire 1.5mm', '2', '220.00'],
-        ['3', 'PVC Pipe 40mm', '3', '45.00'],
-      ])
-    : [
-        ['1', sampleProds[0] ? sampleProds[0].name : 'Steel Rod 12mm', '15', num(sampleProds[0]?.unitPrice || 85).toFixed(2)],
-        ['2', sampleProds[1] ? sampleProds[1].name : 'Copper Wire 1.5mm', '8', num(sampleProds[1]?.unitPrice || 220).toFixed(2)],
-        ['3', 'LED Bulb 9W Cool White', '20', '120.00'],
-      ];
+    ? (sampleProds.length ? sampleProds.map((p, idx) => [String(idx + 1), p.name, String(Math.max(1, Math.min(3, Math.floor((p.quantity || 2) / 2) || 1))), num(p.unitPrice || 100).toFixed(2)]) : defaults.map(r => [r[0], r[1], '2', r[3]]))
+    : (sampleProds.length ? [
+        ['1', sampleProds[0].name, '15', num(sampleProds[0].unitPrice || 85).toFixed(2)],
+        ['2', sampleProds[1] ? sampleProds[1].name : defaults[1][1], '8', num(sampleProds[1]?.unitPrice || defaults[1][3]).toFixed(2)],
+        defaults[2],
+      ] : defaults);
 
   let y = y0 + 42;
   let sub = 0;
@@ -1949,13 +2059,14 @@ function parseCsvRows(txt) {
 /* map a spreadsheet (header row + data rows) into stock items */
 function mapSheetRows(rows) {
   const KW = {
-    name: ['item', 'product', 'name', 'description', 'particular', 'goods', 'spare', 'material', 'article', 'commodity'],
-    qty: ['qty', "q'ty", 'quantity', 'nos', 'count', 'pcs', 'units', 'stock', 'no of'],
+    name: ['item', 'product', 'name', 'description', 'particular', 'goods', 'spare', 'material', 'article', 'commodity', 'fabric'],
+    qty: ['qty', "q'ty", 'quantity', 'nos', 'count', 'pcs', 'units', 'stock', 'no of', 'weight', 'meters', 'mtrs'],
+    unit: ['unit', 'uom', 'u/m', 'pack'],
     price: ['mrp', 'm\\.r\\.p', 'm r p', 'max retail', 'rate', 'price', 'selling', 'sale', 'unit price', 'per unit'],
     cost: ['cost', 'purchase', 'buy', 'cp'],
     category: ['category', 'type', 'group', 'class'],
-    sku: ['sku', 'code', 'part', 'p/n', 'partno'],
-    brand: ['brand', 'company', 'make', 'manufacturer'],
+    sku: ['sku', 'code', 'part', 'p/n', 'partno', 'lot'],
+    brand: ['brand', 'company', 'make', 'manufacturer', 'mill'],
     barcode: ['barcode', 'bar code', 'ean', 'upc'],
   };
   const isDateStr = s => {
@@ -2010,7 +2121,7 @@ function mapSheetRows(rows) {
   if (header) {
     const colOf = (list, excl) => header.findIndex(c => list.some(w => c && (c === w || (new RegExp(w, 'i')).test(c))) && !(excl && excl.some(x => new RegExp(x, 'i').test(c))));
     col = {
-      name: colOf(KW.name, ['brand', 'company', 'party name']), qty: colOf(KW.qty, ['discount']), price: colOf(KW.price), cost: colOf(KW.cost),
+      name: colOf(KW.name, ['brand', 'company', 'party name']), qty: colOf(KW.qty, ['discount', 'unit price', 'unit cost', 'per unit']), unit: colOf(KW.unit, ['unit price', 'unit cost', 'per unit', 'units']), price: colOf(KW.price), cost: colOf(KW.cost),
       category: colOf(KW.category), sku: colOf(KW.sku, ['particular']), brand: colOf(KW.brand), barcode: colOf(KW.barcode),
     };
     // MRP column wins for the price — user adds stock with MRP (e.g. Rate vs MRP both present in GST bills)
@@ -2071,13 +2182,20 @@ function mapSheetRows(rows) {
     if (items.length > 0 && /^(?:sub\s*[-]?\s*total|grand\s*total|invoice\s*total|net\s*(?:amount|payable)|total\b|hsn[\s\/]*summary|tax\s*summary)/i.test(name)) break;
     if (/^(?:total\b|sub\s*total|grand\s*total|amount\s*in\s*words|bill\s*no|invoice\s*no|cgst\b|sgst\b|igst\b|round\s*off)/i.test(name)) continue;
     if (header && name === header[col.name]) continue;     // repeated header row
-    let qty = col.qty >= 0 ? parseNum(r[col.qty]) : 0;
+    const rawQtyCell = col.qty >= 0 ? String(r[col.qty] || '') : '';
+    let qty = col.qty >= 0 ? parseNum(rawQtyCell) : 0;
+    let unit = (col.unit >= 0 && r[col.unit]) ? String(r[col.unit]).trim().toLowerCase() : '';
+    if (!unit && rawQtyCell) {
+      const um = rawQtyCell.match(/\d+(?:\.\d+)?\s*([a-z]+)/i);
+      if (um && BILL_UNIT_WORDS.test(um[1])) unit = um[1].toLowerCase();
+    }
     if (!qty) qty = 1;
     if (qty > 100000) qty = 1;                        // a year/date leaked in → don't trust
     const price = col.price >= 0 ? parseNum(r[col.price]) : 0;
     const it = {
       name,
-      qty,
+      qty: roundQty(qty),
+      unit,
       price,
       costPrice: col.cost >= 0 ? parseNum(r[col.cost]) : 0,
       category: col.category >= 0 ? r[col.category] : '',
@@ -2099,7 +2217,7 @@ function mapSheetRows(rows) {
 // "Round Head Screw", "Packing Tape", "Total Quartz Oil", "Wheel Balance Weight", "Mobile Holder", "Online UPS"
 const BILL_SKIP_RE = /(?:\b(?:gst\s*invoice|tax\s*invoice|proforma\s*invoice|retail\s*invoice|cash\s*memo|gstin|thank\s*you|subtotal|sub\s*total|cgst|sgst|igst|utgst|grand\s*total|round(?:ed)?\s*off|amount\s*(?:chargeable\s+)?in\s*words|declared|hereby|subject\s*to\s+[a-z]+\s+jurisdiction|customer\s*(?:name|signature|gst)|buyer\s*(?:order|name)|consignee|bill\s*to|ship\s*to|sold\s*to|delivery\s*note|delivery\s*charge|shipping\s*(?:charge|fee)?|packing\s*charges?|service\s*charge|order\s*no|p\.?o\.?\s*no|hsn\s*(?:code|summary|\/sac)|sac\s*code|amount\s*paid|previous\s*balance|balance\s*due|carried\s*forward|page\s+\d+\s+of\s+\d+|original\s+for\s+recipient|duplicate\s+for\s+transporter|goods\s*once|terms\s*(?:&|and)\s*conditions|taxable\s*val(?:ue)?|freight\s*(?:charge)?|rupees?\s+[a-z]+\s+only|vehicle\s*no|e-?way\s*bill|net\s*payable|cash\s*(?:paid|tendered|received)|visa\s*tend|mastercard|change\s+due|bank\s+name|bank\s+details|ifsc|a\/?c\s*no|jurisdiction|place\s+of\s+supply|state\s*code|lorry\s*no|challan\s*no|dispatch\s*doc|despatch\s*doc|authori[sz]ed\s*signatory|sales\s*tax)\b|\b(?:invoice|bill)\s*(?:no\.?|num|#|:)|\b(?:date|dated|pan|cin|phone|mobile|tel|address|cashier|salesman|transport|email|branch|destination)\s*(?:no\.?|:)|\b(?:buyer)\s*\(|\b(?:discount|refund)\s*(?:total|amt|:)|\bwww\.|e\.?&\.?o\.?e|^\s*(?:gst|vat|cess|tax|total)\s*(?:\(\s*\d+(?:\.\d+)?\s*%\s*\)|\d+(?:\.\d+)?\s*%|@|\s*:|$))/i;
 const BILL_STOP_RE = /^(?:sub\s*[-]?\s*total\b|grand\s+total\b|invoice\s+total\b|bill\s+total\b|net\s+(?:amount|total|payable)\b|total\s*(?:[:=\-]|amount|qty|quantity|taxable|value|invoice|rs\.?|inr|₹|\$|\d|$)|calculation\s+summary\b|tax\s+(?:amount\s+)?breakdown\b|hsn(?:\/sac)?[\s\-]*summary\b|amount\s+(?:chargeable\s+)?in\s+words\b|bank\s+details\b|terms\s*(?:&|and)\s*conditions\b)/i;
-const BILL_UNIT_WORDS = /^(nos?|no\.?|pcs?|pieces?|units?|box(?:es)?|packs?|pkts?|bags?|tins?|cans?|drums?|bottles?|btl|jars?|sets?|pairs?|sheets?|strips?|cartons?|ctns?|quantities|ltrs?|litres?|liters?|ml|kgs?|gms?|grams?|metres?|meters?|mtrs?|ft|feet|rft|sqft|sqmt|dozen|doz|dz|darjan|rolls?|bundles?|bdl|coil|coils|lengths?|rods?|nag|nags|peti|katta|bori|dabba|patta)$/i;
+const BILL_UNIT_WORDS = /^(nos?|no\.?|pcs?|pieces?|units?|box(?:es)?|packs?|pkts?|packets?|bags?|tins?|cans?|drums?|bottles?|btl|jars?|sets?|pairs?|sheets?|strips?|cartons?|ctns?|quantities|ltrs?|litres?|liters?|l|ml|kgs?|kg|kilos?|gms?|grams?|g|quintal|qtl|tons?|mt|metres?|meters?|mtrs?|m|ft|feet|rft|sqft|sqmt|yards?|yds?|yd|gaj|gaz|thaan|than|thaans|bales?|hanks?|cones?|spools?|bolts?|sarees?|suits?|cuts?|panels?|dozen|doz|dz|darjan|rolls?|bundles?|bdl|coil|coils|lengths?|rods?|nag|nags|peti|katta|bori|dabba|patta|pouches?|sachets?|trays?|crates?|bars?|cakes?|tubes?|vials?|tabs?|caps?|blister)$/i;
 const BILL_CURR_WORDS = /^(rs\.?|inr|₹|\$|€|£|aed)$/i;
 const BILL_MRP_TOKEN_RE = /^(m\.?r\.?p\.?)[:.=]?$/i;
 const BILL_MRP_RE = /(?:m\.?r\.?p\.?)\s*[:=]?\s*(?:₹|rs\.?|inr|\$)?\s*([\d,]+(?:\.\d{1,2})?)/i;
@@ -2731,6 +2849,7 @@ function matchExistingProducts(items) {
         productMatch: m.productId || '',
         matchScore: m.score || 0,
         matchReason: m.reason || '',
+        unit: it.unit || '',
         category: it.category || '',
         sku: it.sku || '',
         brand: it.brand || '',
@@ -2863,10 +2982,11 @@ function renderBillItems() {
     let impactHtml = '';
     if (isDeduct) {
       if (!prod) impactHtml = `<div class="bill-impact warn">⚠️ Pick existing product</div>`;
-      else if (curr < q && !clamp) impactHtml = `<div class="bill-impact warn">❌ Short: have ${curr}, need ${q}</div>`;
-      else impactHtml = `<div class="bill-impact ok">${curr} → ${Math.max(0, curr - q)} left${matchTag}</div>`;
+      else if (curr + 1e-6 < q && !clamp) impactHtml = `<div class="bill-impact warn">❌ Short: have ${fmtQty(curr, prod.unit)}, need ${roundQty(q)}</div>`;
+      else impactHtml = `<div class="bill-impact ok">${fmtQty(curr, prod.unit)} → ${fmtQty(Math.max(0, roundQty(curr - q)), prod.unit)} left${matchTag}</div>`;
     } else {
-      impactHtml = `<div class="bill-impact ok">${curr} → ${curr + q} in stock${matchTag}</div>`;
+      const u = prod ? prod.unit : (it.unit || '');
+      impactHtml = `<div class="bill-impact ok">${fmtQty(curr, u)} → ${fmtQty(roundQty(curr + q), u)} in stock${matchTag}</div>`;
     }
     const sel = document.createElement('select');
     sel.className = 'bill-match';
@@ -2875,7 +2995,7 @@ function renderBillItems() {
     row.innerHTML = `
       <div class="il-cell bill-namecell"><label>Item</label><input class="bill-name" type="text" value="${esc(it.name)}" placeholder="Item name">${impactHtml}</div>
       <div class="il-cell"><label>${isDeduct ? 'Deduct From' : 'Exists as'}</label></div>
-      <div class="il-cell"><label>Qty</label><input class="bill-qty" type="number" min="1" step="1" value="${it.qty || 1}" inputmode="numeric"></div>
+      <div class="il-cell"><label>Qty${it.unit ? ' (' + esc(it.unit) + ')' : ''}</label><input class="bill-qty" type="number" min="0.01" step="any" value="${roundQty(it.qty || 1)}" inputmode="decimal"></div>
       <div class="il-cell"><label>Rate ${esc(getCurrency())}</label><input class="bill-price" type="number" min="0" step="0.01" value="${it.price || 0}" inputmode="decimal"></div>
       <div class="il-cell bill-delcell"><label>&nbsp;</label><button type="button" class="btn btn-sm btn-danger" data-action="bill-row-remove" title="Remove">✕</button></div>`;
     row.children[1].appendChild(sel);
@@ -2932,11 +3052,12 @@ function updateRowImpact(row, it) {
   const q = num(it.qty) || 0;
   if (isDeduct) {
     if (!prod) { el.className = 'bill-impact warn'; el.textContent = '⚠️ Pick existing product'; }
-    else if (curr < q && !clamp) { el.className = 'bill-impact warn'; el.textContent = `❌ Short: have ${curr}, need ${q}`; }
-    else { el.className = 'bill-impact ok'; el.textContent = `${curr} → ${Math.max(0, curr - q)} left`; }
+    else if (curr + 1e-6 < q && !clamp) { el.className = 'bill-impact warn'; el.textContent = `❌ Short: have ${fmtQty(curr, prod.unit)}, need ${roundQty(q)}`; }
+    else { el.className = 'bill-impact ok'; el.textContent = `${fmtQty(curr, prod.unit)} → ${fmtQty(Math.max(0, roundQty(curr - q)), prod.unit)} left`; }
   } else {
+    const u = prod ? prod.unit : (it.unit || '');
     el.className = 'bill-impact ok';
-    el.textContent = `${curr} → ${curr + q} in stock`;
+    el.textContent = `${fmtQty(curr, u)} → ${fmtQty(roundQty(curr + q), u)} in stock`;
   }
 }
 
@@ -2998,17 +3119,17 @@ function handleBillConfirm(e) {
       const prod = it.productMatch ? state.products.find(p => p.id === it.productMatch) : null;
       if (!prod) { errors.push(`"${it.name}" is not linked to a stock product`); return; }
       const used = planned[prod.id] || 0;
-      const avail = (prod.quantity || 0) - used;
-      if (avail < it.qty) {
+      const avail = roundQty((prod.quantity || 0) - used);
+      if (avail + 1e-6 < it.qty) {
         if (clamp) {
           const take = Math.max(0, avail);
-          if (take > 0) { planned[prod.id] = used + take; resolved.push({ prod, qty: take, price: it.price || prod.unitPrice || 0 }); }
+          if (take > 0) { planned[prod.id] = roundQty(used + take); resolved.push({ prod, qty: take, price: it.price || prod.unitPrice || 0 }); }
         } else {
-          errors.push(`${prod.name}: available ${avail}, bill asks ${it.qty}`);
+          errors.push(`${prod.name}: available ${fmtQty(avail, prod.unit)}, bill asks ${roundQty(it.qty)}`);
         }
       } else {
-        planned[prod.id] = used + it.qty;
-        resolved.push({ prod, qty: it.qty, price: it.price || prod.unitPrice || 0 });
+        planned[prod.id] = roundQty(used + it.qty);
+        resolved.push({ prod, qty: roundQty(it.qty), price: it.price || prod.unitPrice || 0 });
       }
     });
     if (errors.length) {
@@ -3057,7 +3178,7 @@ function handleBillConfirm(e) {
     const res = addStockEntry({
       productId: it.productMatch || null,
       name: it.name.trim(),
-      sku: it.sku, category: it.category, brand: it.brand, barcode: it.barcode,
+      sku: it.sku, category: it.category, unit: it.unit, brand: it.brand, barcode: it.barcode,
       unitPrice: it.price, costPrice: it.costPrice, quantity: it.qty,
       source: 'bill', note: 'From bill' + (billMeta.kind ? ' (' + billMeta.kind + ')' : ''),
       batchId,
@@ -3080,9 +3201,9 @@ function addBillRow() {
   renderBillItems();
 }
 
-/* ---------------- stock operations ---------------- */
-function addStockEntry({ productId, name, sku, category, unitPrice, costPrice, barcode, quantity, lowStockThreshold, source, note, partNumber, brand, vehicleCompatibility, batchId }) {
-  const qty = num(quantity);
+/* ---------------- stock operations (supports integer & fractional units: pcs, kg, ltr, mtr, bale, thaan) ---------------- */
+function addStockEntry({ productId, name, sku, category, unit, unitPrice, costPrice, barcode, quantity, lowStockThreshold, source, note, partNumber, brand, vehicleCompatibility, batchId }) {
+  const qty = roundQty(quantity);
   if (qty <= 0) { toast('Quantity must be greater than 0', 'error'); return { ok: false }; }
   let product = null;
   let isNew = false;
@@ -3092,8 +3213,9 @@ function addStockEntry({ productId, name, sku, category, unitPrice, costPrice, b
   if (!product) {
     product = {
       id: 'p-' + uid(), name: name || 'Unnamed Product', sku: (sku && sku.trim()) ? sku.trim() : generateUniqueSku(name),
-      category: category || '', unitPrice: num(unitPrice), quantity: 0,
-      lowStockThreshold: (lowStockThreshold !== undefined && lowStockThreshold !== null) ? Math.max(0, num(lowStockThreshold)) : getLowStockDefault(),
+      category: category || '', unit: (unit && String(unit).trim()) ? String(unit).trim().toLowerCase() : getShopProfile().defaultUnit,
+      unitPrice: num(unitPrice), quantity: 0,
+      lowStockThreshold: (lowStockThreshold !== undefined && lowStockThreshold !== null) ? Math.max(0, roundQty(lowStockThreshold)) : getLowStockDefault(),
       costPrice: num(costPrice) || 0, barcode: barcode || '',
       partNumber: partNumber || '', brand: brand || '', vehicleCompatibility: vehicleCompatibility || '',
       createdAt: new Date().toISOString(),
@@ -3101,9 +3223,10 @@ function addStockEntry({ productId, name, sku, category, unitPrice, costPrice, b
     state.products.push(product);
     isNew = true;
   }
-  product.quantity = (product.quantity || 0) + qty;
+  product.quantity = roundQty((product.quantity || 0) + qty);
   if (name && isNew) product.name = name;              // never rename an existing product from a bill's spelling
   if (category) product.category = category;
+  if (unit && !product.unit) product.unit = String(unit).trim().toLowerCase();
   if (num(unitPrice)) product.unitPrice = num(unitPrice);
   if (num(costPrice)) product.costPrice = num(costPrice);
   if (barcode) product.barcode = barcode;
@@ -3119,10 +3242,10 @@ function addStockEntry({ productId, name, sku, category, unitPrice, costPrice, b
 function deductStockEntry({ productId, quantity, serialNumbers, reason, source, batchId }) {
   const product = state.products.find(p => p.id === productId);
   if (!product) { toast('Product not found', 'error'); return { ok: false }; }
-  const qty = num(quantity);
+  const qty = roundQty(quantity);
   if (qty <= 0) { toast('Enter a valid quantity to deduct', 'error'); return { ok: false }; }
-  if ((product.quantity || 0) < qty) { toast(`❌ Insufficient stock. Available: ${product.quantity}`, 'error'); return { ok: false }; }
-  product.quantity -= qty;
+  if ((product.quantity || 0) + 1e-6 < qty) { toast(`❌ Insufficient stock. Available: ${fmtQty(product.quantity, product.unit)}`, 'error'); return { ok: false }; }
+  product.quantity = Math.max(0, roundQty((product.quantity || 0) - qty));
   const marked = [];
   (serialNumbers || []).forEach(sn => {
     const s = state.serials.find(x => x.productId === productId && x.serialNumber === sn && x.status === 'in_stock');
@@ -3205,8 +3328,8 @@ function undoTransaction(txId) {
     batch.forEach(t => {
       const p = state.products.find(x => x.id === t.productId);
       if (p) {
-        if (t.type === 'add') p.quantity = Math.max(0, (p.quantity || 0) - num(t.quantity));
-        else if (t.type === 'deduct') p.quantity = (p.quantity || 0) + num(t.quantity);
+        if (t.type === 'add') p.quantity = Math.max(0, roundQty((p.quantity || 0) - num(t.quantity)));
+        else if (t.type === 'deduct') p.quantity = roundQty((p.quantity || 0) + num(t.quantity));
       }
       t.undone = true;
       count++;
@@ -3300,9 +3423,9 @@ function renderDeduct() {
     </div>
     <div id="deduct-product-summary" class="muted" style="margin:-6px 0 12px;font-size:13px"></div>
     <div class="field">
-      <label>Step 2 · How many units to remove? *</label>
-      <input id="deduct-qty" type="number" min="1" step="1" value="1" required inputmode="numeric">
-      <p class="hint">Whole number, e.g. 2</p>
+      <label>Step 2 · How much stock to remove? *</label>
+      <input id="deduct-qty" type="number" min="0.01" step="any" value="1" required inputmode="decimal">
+      <p class="hint">Whole or decimal units (e.g. 2 pcs, 0.5 kg, 3.25 mtr)</p>
     </div>
     ${checklist}
     <div class="field">
@@ -3785,8 +3908,8 @@ function renderInvoiceLines() {
     row.dataset.line = i;
     row.innerHTML = `
       <div class="il-cell il-product"><label>Product</label>${productInputHtml('line-product', it)}</div>
-      <div class="il-cell"><label>Qty</label><input class="line-qty" type="number" min="1" step="1" value="${it.qty || 1}" inputmode="numeric" placeholder="1"></div>
-      <div class="il-cell"><label>Rate ₹</label><input class="line-price" type="number" min="0" step="0.01" value="${it.unitPrice || 0}" inputmode="decimal" placeholder="0.00"></div>
+      <div class="il-cell"><label>Qty</label><input class="line-qty" type="number" min="0.01" step="any" value="${it.qty || 1}" inputmode="decimal" placeholder="1"></div>
+      <div class="il-cell"><label>Rate ${esc(getCurrency())}</label><input class="line-price" type="number" min="0" step="0.01" value="${it.unitPrice || 0}" inputmode="decimal" placeholder="0.00"></div>
       ${gstCell}
       <div class="il-cell"><label>Disc %</label><input class="line-discpct" type="number" min="0" max="100" step="0.01" value="${it.discountPct != null ? it.discountPct : 0}" inputmode="decimal" placeholder="0"></div>
       <div class="il-cell"><label>Amount</label><div class="line-amt">0.00</div></div>
@@ -3794,8 +3917,11 @@ function renderInvoiceLines() {
     host.appendChild(row);
   });
   syncInvoiceLines();
-  host.addEventListener('input', onInvoiceLineInput);
-  host.addEventListener('change', onInvoiceLineInput);
+  if (!host.dataset.wired) {
+    host.addEventListener('input', onInvoiceLineInput);
+    host.addEventListener('change', onInvoiceLineInput);
+    host.dataset.wired = '1';
+  }
   ensureProductDatalist();
 }
 
@@ -3891,9 +4017,9 @@ function handleInvoiceSave(e) {
     lines.forEach(l => {
       const p = state.products.find(x => x.id === l.productId);
       if (p && l.qty > 0) {
-        p.quantity = Math.max(0, (p.quantity || 0) - l.qty);
+        p.quantity = Math.max(0, roundQty((p.quantity || 0) - l.qty));
         const prevTx = state.transactions[0] || null;
-        const tx = { id: uid(), batchId: invBatch, type: 'deduct', productId: p.id, productName: p.name, quantity: l.qty, serialNumbers: [], source: 'invoice', note: `Sale · ${invoice.invoiceNo}`, date: new Date().toISOString() };
+        const tx = { id: uid(), batchId: invBatch, type: 'deduct', productId: p.id, productName: p.name, quantity: roundQty(l.qty), serialNumbers: [], source: 'invoice', note: `Sale · ${invoice.invoiceNo}`, date: new Date().toISOString() };
         state.transactions.unshift(tx);
         if (window.SF && SF.signTransaction) SF.signTransaction(tx, prevTx);
       }
@@ -3954,7 +4080,7 @@ function renderPurchaseLines() {
     row.dataset.line = i;
     row.innerHTML = `
       <div class="il-cell il-product"><label>Product</label>${productInputHtml('p-line-product', it)}</div>
-      <div class="il-cell"><label>Qty</label><input class="p-line-qty" type="number" min="1" step="1" value="${it.qty || 1}" inputmode="numeric" placeholder="1"></div>
+      <div class="il-cell"><label>Qty</label><input class="p-line-qty" type="number" min="0.01" step="any" value="${it.qty || 1}" inputmode="decimal" placeholder="1"></div>
       <div class="il-cell"><label>Cost ${esc(getCurrency())}</label><input class="p-line-cost" type="number" min="0" step="0.01" value="${it.unitCost || 0}" inputmode="decimal" placeholder="0.00"></div>
       <div class="il-cell"><label>Amount</label><div class="line-amt">0.00</div></div>
       <div class="il-cell il-del"><label>&nbsp;</label><button type="button" class="btn btn-sm btn-danger" data-action="purchase-line-remove" title="Remove this item">✕</button></div>`;
@@ -4037,9 +4163,9 @@ function handlePurchaseSave(e) {
       const oldQty = Math.max(0, p.quantity || 0);
       const oldCost = num(p.costPrice) || num(p.unitPrice) || l.unitCost;
       p.costPrice = (oldQty + l.qty) > 0 ? ((oldQty * oldCost + l.qty * l.unitCost) / (oldQty + l.qty)) : l.unitCost;
-      p.quantity = (p.quantity || 0) + l.qty;
+      p.quantity = roundQty((p.quantity || 0) + l.qty);
       const prevTx = state.transactions[0] || null;
-      const tx = { id: uid(), batchId: purBatch, type: 'add', productId: p.id, productName: p.name, quantity: l.qty, serialNumbers: [], source: 'purchase', note: `Purchase · ${purchase.purchaseNo}`, date: new Date().toISOString() };
+      const tx = { id: uid(), batchId: purBatch, type: 'add', productId: p.id, productName: p.name, quantity: roundQty(l.qty), serialNumbers: [], source: 'purchase', note: `Purchase · ${purchase.purchaseNo}`, date: new Date().toISOString() };
       state.transactions.unshift(tx);
       if (window.SF && SF.signTransaction) SF.signTransaction(tx, prevTx);
     }
@@ -4081,9 +4207,9 @@ function renderReturnLines() {
     row.dataset.line = i;
     row.innerHTML = `
       <div class="il-cell il-product"><label>Product</label>${productInputHtml('r-line-product', it)}</div>
-      <div class="il-cell"><label>Qty back</label><input class="r-line-qty" type="number" min="1" step="1" value="${it.qty || 1}" inputmode="numeric" placeholder="1"><p class="hint" style="font-size:10px">Units customer returned</p></div>
+      <div class="il-cell"><label>Qty back</label><input class="r-line-qty" type="number" min="0.01" step="any" value="${it.qty || 1}" inputmode="decimal" placeholder="1"><p class="hint" style="font-size:10px">Units customer returned</p></div>
       <div class="il-cell"><label>Condition</label><select class="r-line-cond"><option value="resellable" ${it.condition === 'resellable' ? 'selected' : ''}>✅ Resellable — stock back</option><option value="damaged" ${it.condition === 'damaged' ? 'selected' : ''}>❌ Damaged — record only</option></select></div>
-      <div class="il-cell"><label>Refund ₹</label><input class="r-line-refund" type="number" min="0" step="0.01" value="${it.refund || 0}" inputmode="decimal" placeholder="0"><p class="hint" style="font-size:10px">Money you give back for this line</p></div>
+      <div class="il-cell"><label>Refund / unit ${esc(getCurrency())}</label><input class="r-line-refund" type="number" min="0" step="0.01" value="${it.refund || 0}" inputmode="decimal" placeholder="0"><p class="hint" style="font-size:10px">Per-unit refund amount</p></div>
       <div class="il-cell il-del"><label>&nbsp;</label><button type="button" class="btn btn-sm btn-danger" data-action="ret-line-remove" title="Remove this item">✕</button></div>`;
     host.appendChild(row);
   });
@@ -4175,7 +4301,7 @@ function handleReturnSave(e) {
     const p = state.products.find(x => x.id === l.productId);
     productLines.push({ productId: l.productId, name: p ? p.name : 'Item', qty: l.qty, condition: l.condition, refund: l.refund });
   });
-  const totalRefund = productLines.reduce((s, l) => s + l.refund, 0);
+  const totalRefund = Math.round(productLines.reduce((s, l) => s + roundQty(l.qty) * num(l.refund), 0) * 100) / 100;
   const customer = state.parties.find(p => p.id === returnCtx.customerId) || null;
   const invoice = state.invoices.find(i => i.id === returnCtx.invoiceId) || null;
   const ret = {
@@ -4192,16 +4318,22 @@ function handleReturnSave(e) {
   };
   state.returns.unshift(ret);
   let backCount = 0;
+  const retBatch = 'b-' + uid();
   productLines.forEach(l => {
+    const prevTx = state.transactions[0] || null;
     if (l.condition === 'resellable') {
       const p = state.products.find(x => x.id === l.productId);
-      if (p) { p.quantity = (p.quantity || 0) + l.qty; backCount += l.qty; }
+      if (p) { p.quantity = roundQty((p.quantity || 0) + l.qty); backCount = roundQty(backCount + l.qty); }
       const txId = uid();
-      state.transactions.unshift({ id: txId, type: 'return', productId: l.productId, productName: l.name, quantity: l.qty, serialNumbers: [], source: 'sales return', note: `${ret.returnNo} · back in stock`, date: new Date().toISOString() });
+      const tx = { id: txId, batchId: retBatch, type: 'return', productId: l.productId, productName: l.name, quantity: roundQty(l.qty), serialNumbers: [], source: 'sales return', note: `${ret.returnNo} · back in stock`, date: new Date().toISOString() };
+      state.transactions.unshift(tx);
+      if (window.SF && SF.signTransaction) SF.signTransaction(tx, prevTx);
       markJustAdded(txId);
     } else {
       const txId = uid();
-      state.transactions.unshift({ id: txId, type: 'return', productId: l.productId, productName: l.name, quantity: l.qty, serialNumbers: [], source: 'sales return', note: `${ret.returnNo} · damaged (record only)`, date: new Date().toISOString() });
+      const tx = { id: txId, batchId: retBatch, type: 'return', productId: l.productId, productName: l.name, quantity: roundQty(l.qty), serialNumbers: [], source: 'sales return', note: `${ret.returnNo} · damaged (record only)`, date: new Date().toISOString() };
+      state.transactions.unshift(tx);
+      if (window.SF && SF.signTransaction) SF.signTransaction(tx, prevTx);
       markJustAdded(txId);
     }
   });
@@ -4944,6 +5076,8 @@ function openProductModal(product) {
   document.getElementById('pm-name').value = product ? product.name : (draft ? draft.name : '');
   document.getElementById('pm-sku').value = product ? product.sku : (draft ? draft.sku : '');
   document.getElementById('pm-category').value = product ? product.category : (draft ? draft.category : '');
+  const unitEl = document.getElementById('pm-unit');
+  if (unitEl) unitEl.value = product ? (product.unit || getShopProfile().defaultUnit) : getShopProfile().defaultUnit;
   document.getElementById('pm-price').value = product ? product.unitPrice : (draft ? draft.price : '');
   document.getElementById('pm-cost').value = product ? (product.costPrice ?? '') : (draft ? draft.cost : '');
   document.getElementById('pm-barcode').value = product ? (product.barcode || '') : '';
@@ -4977,26 +5111,27 @@ function handleProductSave(e) {
   if (!name) { toast('Product name is required', 'error'); document.getElementById('pm-name').focus(); return; }
   const sku = document.getElementById('pm-sku').value.trim();
   const category = document.getElementById('pm-category').value.trim();
+  const unit = ((document.getElementById('pm-unit') || {}).value || '').trim().toLowerCase() || getShopProfile().defaultUnit;
   const unitPrice = num(document.getElementById('pm-price').value);
   const costPrice = num(document.getElementById('pm-cost').value);
   const barcode = document.getElementById('pm-barcode').value.trim();
-  const threshold = Math.max(0, num(document.getElementById('pm-threshold').value));
-  const qty = num(document.getElementById('pm-qty').value);
+  const threshold = Math.max(0, roundQty(document.getElementById('pm-threshold').value));
+  const qty = roundQty(document.getElementById('pm-qty').value);
   const part = (document.getElementById('pm-part') || {}).value ? document.getElementById('pm-part').value.trim() : '';
   const brand = (document.getElementById('pm-brand') || {}).value ? document.getElementById('pm-brand').value.trim() : '';
   const vehicle = (document.getElementById('pm-vehicle') || {}).value ? document.getElementById('pm-vehicle').value.trim() : '';
   if (editingProductId) {
     const p = state.products.find(x => x.id === editingProductId);
-    if (p) { p.name = name; p.sku = sku; p.category = category; p.unitPrice = unitPrice; p.costPrice = costPrice; p.barcode = barcode; p.lowStockThreshold = threshold; p.quantity = qty; p.partNumber = part; p.brand = brand; p.vehicleCompatibility = vehicle; }
+    if (p) { p.name = name; p.sku = sku; p.category = category; p.unit = unit; p.unitPrice = unitPrice; p.costPrice = costPrice; p.barcode = barcode; p.lowStockThreshold = threshold; p.quantity = qty; p.partNumber = part; p.brand = brand; p.vehicleCompatibility = vehicle; }
     saveState(); render(); closeProductModal(); showSuccess('✅ Product Updated!', name + ' saved', 'stock');
   } else {
     let created = null;
     if (qty > 0) {
-      const res = addStockEntry({ productId: null, name, sku, category, unitPrice, costPrice, barcode, quantity: qty, lowStockThreshold: threshold, source: 'manual', note: 'Product created', partNumber: part, brand: brand, vehicleCompatibility: vehicle });
+      const res = addStockEntry({ productId: null, name, sku, category, unit, unitPrice, costPrice, barcode, quantity: qty, lowStockThreshold: threshold, source: 'manual', note: 'Product created', partNumber: part, brand: brand, vehicleCompatibility: vehicle });
       if (!res.ok) return;
       created = res.product;
     } else {
-      created = { id: 'p-' + uid(), name, sku: (sku && sku.trim()) ? sku.trim() : generateUniqueSku(name), category, unitPrice: num(unitPrice), costPrice: num(costPrice) || 0, barcode, quantity: 0, lowStockThreshold: threshold, partNumber: part, brand: brand, vehicleCompatibility: vehicle, createdAt: new Date().toISOString() };
+      created = { id: 'p-' + uid(), name, sku: (sku && sku.trim()) ? sku.trim() : generateUniqueSku(name), category, unit, unitPrice: num(unitPrice), costPrice: num(costPrice) || 0, barcode, quantity: 0, lowStockThreshold: threshold, partNumber: part, brand: brand, vehicleCompatibility: vehicle, createdAt: new Date().toISOString() };
       state.products.push(created);
       saveState();
       render();
@@ -5138,6 +5273,7 @@ function handleAction(e) {
     case 'auto-po': openAutoPurchaseOrder(); return;
     case 'copy-wa-order': copyWhatsAppReorder(); return;
     case 'load-demo': loadHackathonDemo(); return;
+    case 'load-shop-demo': loadShopDemo(el.dataset.shop || 'hardware'); return;
     case 'verify-audit': verifyAuditIntegrityUi(); return;
     case 'cmd-open': openCmdPalette(); return;
     case 'cmd-run': { const idx = parseInt(el.dataset.idx, 10); if (!isNaN(idx)) runCmdItem(idx); return; }
@@ -5524,8 +5660,15 @@ function renderSettings() {
   const errs = window.SF ? SF.getErrorLog() : [];
 
   const html = `<form id="settings-form" class="card" style="max-width:740px">
-    <h3>Regional &amp; General Preferences</h3>
+    <h3>Shop Profile &amp; Regional Preferences</h3>
     <div class="form-grid">
+      <div class="field">
+        <label>Shop / Business Type</label>
+        <select id="set-shop-type">
+          ${Object.entries(SHOP_PROFILES).map(([k, v]) => `<option value="${k}" ${k === getShopType() ? 'selected' : ''}>${esc(v.label)} (default: ${v.defaultUnit})</option>`).join('')}
+        </select>
+        <p class="hint">Adapts default units (kg/mtr/pcs/strip) &amp; sample bills for your shop</p>
+      </div>
       <div class="field">
         <label>Country / Number &amp; Date Format</label>
         <select id="set-locale" onchange="onLocalePresetChange(this)">
@@ -5540,12 +5683,15 @@ function renderSettings() {
       </div>
       <div class="field">
         <label>Default Low-Stock Alert Threshold</label>
-        <input id="set-low-default" type="number" min="0" step="1" value="${lowDef}">
+        <input id="set-low-default" type="number" min="0" step="any" value="${lowDef}">
         <p class="hint">Applied to newly created products</p>
       </div>
-      <div class="field" style="justify-content:flex-end;flex-direction:row;align-items:flex-end;gap:8px;flex-wrap:wrap">
-        <button type="button" class="btn" data-action="tour-open">Replay Tour</button>
-        <button type="button" class="btn btn-soft-success" data-action="load-demo">Load Hackathon Demo</button>
+      <div class="field span-2" style="flex-direction:row;align-items:center;gap:8px;flex-wrap:wrap;margin-top:2px">
+        <span class="muted" style="font-size:12px;font-weight:600">1-Click Demo Store:</span>
+        <button type="button" class="btn btn-sm btn-soft-success" data-action="load-shop-demo" data-shop="kirana">Kirana / Grocery</button>
+        <button type="button" class="btn btn-sm btn-soft-success" data-action="load-shop-demo" data-shop="hardware">Hardware &amp; Tools</button>
+        <button type="button" class="btn btn-sm btn-soft-success" data-action="load-shop-demo" data-shop="cotton">Cotton &amp; Textile</button>
+        <button type="button" class="btn btn-sm" data-action="tour-open">Replay Tour</button>
       </div>
     </div>
 
@@ -5626,10 +5772,12 @@ function renderSettings() {
 
 function handleSettingsSave(e) {
   e.preventDefault();
+  const shopType = (document.getElementById('set-shop-type') || {}).value || 'general';
   const loc = (document.getElementById('set-locale') || {}).value || 'en-IN';
   const cur = (document.getElementById('set-currency').value || '₹').trim() || '₹';
-  const lowDef = Math.max(0, Math.round(num(document.getElementById('set-low-default').value)));
-  state.settings = Object.assign({}, state.settings || {}, { locale: loc, currency: cur, lowStockDefault: lowDef });
+  const lowDef = Math.max(0, roundQty(document.getElementById('set-low-default').value));
+  state.settings = Object.assign({}, state.settings || {}, { shopType, locale: loc, currency: cur, lowStockDefault: lowDef });
+  updateBrandProfile();
   saveAiConfig({
     provider: document.getElementById('set-ai-provider').value || 'none',
     model: document.getElementById('set-ai-model').value.trim(),

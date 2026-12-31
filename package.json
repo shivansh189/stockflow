@@ -1,6 +1,6 @@
 {
   "name": "stockflow",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Offline-first Inventory, Smart Bill OCR (Add & Deduct), QR/Barcode Scanner, GST Billing, Khata & Reorder Intelligence PWA",
   "type": "module",
   "private": false,

@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=49">
+  <link rel="stylesheet" href="styles.css?v=50">
 </head>
 <body>
   <div class="app-shell">
@@ -24,7 +24,7 @@
         </span>
         <div>
           <div class="brand-name">StockFlow</div>
-          <div class="brand-sub">Inventory &amp; Bills</div>
+          <div class="brand-sub" id="brand-shop-sub">Any Shop · Inventory &amp; Bills</div>
         </div>
       </button>
 
@@ -226,8 +226,8 @@
       <form id="product-form">
         <div class="field">
           <label>Product Name *</label>
-          <input id="pm-name" type="text" placeholder="e.g. Engine Oil 15W-40" required>
-          <p class="hint">What you call this item in your shop</p>
+          <input id="pm-name" type="text" placeholder="e.g. Toor Dal 1kg, Cotton Poplin 60x60, or Bosch Grinder" required>
+          <p class="hint">Works for any shop — Kirana, Hardware, Cotton/Textile, Pharmacy &amp; more</p>
         </div>
         <div class="form-grid">
           <div class="field">
@@ -237,8 +237,20 @@
           </div>
           <div class="field">
             <label>Category</label>
-            <input id="pm-category" type="text" placeholder="e.g. Automotive Fluids">
+            <input id="pm-category" type="text" placeholder="e.g. Pulses, Cotton Fabric, Tools">
             <p class="hint">Used for grouping &amp; search</p>
+          </div>
+          <div class="field">
+            <label>Unit (UOM)</label>
+            <input id="pm-unit" type="text" list="unit-datalist" placeholder="pcs, kg, ltr, mtr, thaan, bale">
+            <datalist id="unit-datalist">
+              <option value="pcs"><option value="kg"><option value="gm"><option value="ltr"><option value="ml">
+              <option value="pkt"><option value="bag"><option value="box"><option value="mtr"><option value="yard">
+              <option value="gaj"><option value="thaan"><option value="bale"><option value="roll"><option value="cone">
+              <option value="coil"><option value="set"><option value="pair"><option value="strip"><option value="bottle">
+              <option value="dozen"><option value="nag"><option value="peti"><option value="quintal">
+            </datalist>
+            <p class="hint">Supports decimals (e.g. 2.5 kg, 12.75 mtr)</p>
           </div>
           <div class="field">
             <label>Selling Price ₹</label>
@@ -252,14 +264,14 @@
           </div>
           <div class="field">
             <label>Low Stock Alert at</label>
-            <input id="pm-threshold" type="number" min="0" step="1" value="5">
+            <input id="pm-threshold" type="number" min="0" step="any" value="5">
             <p class="hint">Warn me when stock falls to this</p>
           </div>
         </div>
         <div class="field" id="pm-qty-wrap">
           <label>Opening Quantity</label>
-          <input id="pm-qty" type="number" min="0" step="1" value="0">
-          <p class="hint">How many units you already have</p>
+          <input id="pm-qty" type="number" min="0" step="any" value="0" inputmode="decimal">
+          <p class="hint">How much stock you already have (decimals supported)</p>
         </div>
         <div class="field">
           <label>Barcode (optional)</label>
@@ -270,11 +282,11 @@
           <p class="hint">Lets you pick this item fast by scanning its barcode</p>
         </div>
         <details class="more-fields">
-          <summary>Vehicle part details (optional — for auto spares)</summary>
+          <summary>Additional details (Brand, Batch / Lot / Part No, Expiry / GSM / Spec)</summary>
           <div class="form-grid">
-            <div class="field"><label>Part Number</label><input id="pm-part" type="text" placeholder="e.g. OEM-OIL-15W40"></div>
-            <div class="field"><label>Brand</label><input id="pm-brand" type="text" placeholder="e.g. Castrol"></div>
-            <div class="field span-2"><label>Vehicle Compatibility</label><input id="pm-vehicle" type="text" placeholder="e.g. 2 Wheeler / 4 Wheeler"></div>
+            <div class="field"><label>Batch / Lot / Part No.</label><input id="pm-part" type="text" placeholder="e.g. LOT-42, BATCH-26, or OEM-15W40"></div>
+            <div class="field"><label>Brand / Mill / Manufacturer</label><input id="pm-brand" type="text" placeholder="e.g. Tata, Arvind Mills, Bosch"></div>
+            <div class="field span-2"><label>Spec / GSM / Expiry / Compatibility</label><input id="pm-vehicle" type="text" placeholder="e.g. Exp 12/2027, 120gsm 44in White, or 2-Wheeler"></div>
           </div>
         </details>
         <div class="modal-actions">
@@ -621,9 +633,9 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="config.js?v=2"></script>
   <script src="cloud.js?v=4"></script>
-  <script src="core.js?v=49"></script>
-  <script src="bill-engine.js?v=49"></script>
-  <script src="app.js?v=49"></script>
+  <script src="core.js?v=50"></script>
+  <script src="bill-engine.js?v=50"></script>
+  <script src="app.js?v=50"></script>
   <script>
     try {
       if ('serviceWorker' in navigator && location.protocol !== 'file:') {

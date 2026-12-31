@@ -2,6 +2,22 @@
 
 All notable changes to **StockFlow** are documented here.
 
+## [2.3.0] — 2026-12-31 (PWA v50 — Universal Any-Shop Edition & 22-Suite Mega Audit)
+
+### Added
+- **Universal Any-Shop Adaptability (Kirana · Hardware · Cotton/Textile · Pharmacy · Electronics · Auto Spares · General Retail)**:
+  - **First-Class Unit of Measure (`unit`) & Fractional Quantities**: Full support for decimal stock across Add Stock, Deduct Stock, Bill Scanning, Invoices, Purchases, Returns, Undo, and CSV/Excel exports (`0.5 kg`, `2.75 mtr`, `1.25 ltr`, `3 bale`, `5 thaan`, `45 strip`) with IEEE-754 floating-point drift protection (`roundQty`).
+  - **Universal Trade Units & Spec Guards**: Recognizes Cotton/Textile (`mtr`, `thaan`, `bale`, `gaj`, `yard`, `cone`, `spool`, `saree`, `suit`), Kirana/Grocery (`kg`, `gm`, `ltr`, `pkt`, `pouch`, `sachet`, `quintal`, `bag`), Pharmacy (`strip`, `bottle`, `tube`, `vial`, `tab`, `cap`), and Hardware units — plus strict spec guards separating `1kg` vs `5kg`, `40s` vs `60s` yarn count, `120gsm` vs `180gsm`, `500mg` vs `650mg`, `16A` vs `32A`, and `1in` vs `2in`.
+  - **Shop Type Profiles & 1-Click Industry Demo Stores**: Switch shop profiles in Settings (adapts sidebar subtitle, default units, and sample bill generator) or load realistic 1-click starter stores for **Kirana / Grocery**, **Hardware & Tools**, or **Cotton & Textile** right from the Overview screen or Settings.
+- **Refined Swiss-Precision UI Polish**: Active sidebar accent rail, subtle hover elevation on metric cards, crisp shop profile badge in Dashboard header, inline unit badges in Inventory steppers, smooth modal pop-in animations, and accessible keyboard focus rings.
+- **22/22 Mega Multi-Industry & Full-App Verification Suite (`tests/stress-test.mjs`)**: End-to-end stress coverage of Kirana, Hardware, Cotton/Textile, Pharmacy, complete Commerce (Weighted-Avg Cost, GST Invoices, Khata, Payments, Returns, Profit), Smart Reorder Forecasts, Batch Undo, Security Core, all 14 screen renders, and SHA-256 audit integrity.
+
+### Fixed
+- **Sales Return Refund Math & Audit Signing**: Fixed `handleReturnSave` forgetting to multiply `qty × per-unit refund` when saving `totalRefund` to Khata/Profit, and added SHA-256 transaction signing + `roundQty` on all return lines.
+- **PDF `Unit` Column Classification**: Fixed `HEADER_ROLES.qty` (`units?`) intercepting singular `"Unit"` headers on Tally/Surat Textile/Kirana PDFs.
+- **SVG/HTML/JS Upload XSS Hardening**: Hardened `SF.validateUpload` in `core.js` to explicitly block `image/svg+xml`, HTML, JS, and executable files.
+- **Invoice Line Duplicate Event Listener**: Fixed `renderInvoiceLines()` attaching duplicate `input`/`change` listeners on line edits.
+
 ## [2.2.0] — 2026-12-31 (PWA v49 — Maximum Scan & Match Accuracy Across Every Feature)
 
 ### Added

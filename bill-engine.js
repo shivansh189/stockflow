@@ -16,7 +16,7 @@
     serial: /^(?:sku|code|item\s*code|prod(?:uct)?\s*code|part(?:\s*no\.?)?|p\/n|barcode|model|cat(?:alog)?\s*no\.?)$/i,
     hsn: /^(?:hsn|sac|hsn\/sac|hsn\s*code|tariff)$/i,
     name: /^(?:item|items|description|item\s*description|description\s*of\s*goods(?:\s*&\s*services)?|particulars?|product(?:\s*name)?|material(?:\s*name)?|goods|article|commodity|name)$/i,
-    qty: /^(?:qty\.?|q'ty|quantity|qnty|nos\.?|pcs\.?|units?|billed\s*qty|shipped|ord(?:ered)?|stock|count)$/i,
+    qty: /^(?:qty\.?|q'ty|quantity|qnty|nos\.?|pcs\.?|units|billed\s*qty|shipped|ord(?:ered)?|stock|count)$/i,
     unit: /^(?:unit|uom|u\/m|per|pack|pkg)$/i,
     mrp: /^(?:mrp|m\.?r\.?p\.?|max\s*retail|list\s*price)$/i,
     rate: /^(?:rate|unit\s*price|price|rate\s*\(.*\)|basic\s*rate|unit\s*rate|selling\s*price|cost)$/i,
@@ -32,8 +32,8 @@
   // (e.g., "Bosch GST 650 Jigsaw", "Round Head Screw", "Packing Tape", "Total Quartz Oil", "Wheel Balance Weight")
   const NOISE_LINE_RE = /(?:\b(?:tax\s*invoice|gst\s*invoice|proforma\s*invoice|retail\s*invoice|cash\s*memo|e-?way\s*bill|gstin|state\s*code|place\s*of\s*supply|delivery\s*note|buyer['’]?s?\s*order|dispatch(?:ed)?\s*(?:doc|through)|terms\s*of\s*delivery|payment\s*(?:mode|terms)|consignee|bill\s*to|ship\s*to|sold\s*to|cgst|sgst|igst|utgst|round(?:ed)?\s*off|freight\s*(?:charges?)?|packing\s*charges?|shipping\s*(?:charges?|fee)?|delivery\s*charges?|service\s*charge|bank\s*(?:name|details)|ifsc|a\/?c\s*no|jurisdiction|subject\s*to\s+[a-z]+\s+jurisdiction|computer\s*generated|thank\s*you|authorized\s*signatory|customer\s*signature|page\s+\d+\s+of\s+\d+|sales\s*tax|visa\s*tend|mastercard|change\s*due|cash\s*(?:paid|tendered|received)|previous\s*balance|balance\s*due|original\s+for\s+recipient|duplicate\s+for\s+transporter)\b|\b(?:invoice|bill)\s*(?:no\.?|num|#|:)|\b(?:date|dated|pan|cin|destination|branch|cashier)\s*(?:no\.?|:)|\bbuyer\s*\(|e\.?&\.?o\.?e|^\s*(?:gst|vat|cess|tax)\s*(?:\(\s*\d+(?:\.\d+)?\s*%\s*\)|\d+(?:\.\d+)?\s*%|@|\s*:|$))/i;
 
-  // Global + Indian trade units (including Hinglish shop units: nag, peti, katta, bori, dabba, patta, darjan)
-  const UNIT_RE = /^(?:nos?|no\.?|pcs?|pieces?|units?|box(?:es)?|packs?|pkts?|bags?|tins?|cans?|drums?|bottles?|btl|jars?|sets?|pairs?|sheets?|strips?|cartons?|ctns?|ltrs?|litres?|liters?|l|ml|kgs?|kg|gms?|grams?|g|mtrs?|metres?|meters?|m|ft|feet|rft|sqft|sqmt|dozen|doz|dz|darjan|rolls?|bundles?|bdl|coils?|lengths?|rods?|nag|nags|peti|katta|bori|dabba|patta)$/i;
+  // Universal trade units: Hardware + Kirana/Grocery + Cotton/Textile + Pharmacy + Wholesale
+  const UNIT_RE = /^(?:nos?|no\.?|pcs?|pieces?|units?|box(?:es)?|packs?|pkts?|packets?|bags?|tins?|cans?|drums?|bottles?|btl|jars?|sets?|pairs?|sheets?|strips?|cartons?|ctns?|ltrs?|litres?|liters?|l|ml|kgs?|kg|kilos?|gms?|grams?|g|quintal|qtl|tons?|mt|mtrs?|metres?|meters?|m|ft|feet|rft|sqft|sqmt|yards?|yds?|yd|gaj|gaz|thaan|than|thaans|bales?|hanks?|cones?|spools?|bolts?|sarees?|suits?|cuts?|panels?|dozen|doz|dz|darjan|rolls?|bundles?|bdl|coils?|lengths?|rods?|nag|nags|peti|katta|bori|dabba|patta|pouches?|sachets?|trays?|crates?|bars?|cakes?|tubes?|vials?|tabs?|caps?|blister)$/i;
 
   const DEVANAGARI_DIGITS = { '०': '0', '१': '1', '२': '2', '३': '3', '४': '4', '५': '5', '६': '6', '७': '7', '८': '8', '९': '9' };
 
@@ -434,13 +434,15 @@
       }
 
       let qtyCand = 0;
+      let unitCand = (buckets.unit || []).join(' ').replace(/[.,]/g, '').trim().split(/\s+/)[0] || '';
+      if (unitCand && !UNIT_RE.test(unitCand)) unitCand = '';
       if (qtyStr) {
         const qt = extractQtyToken(qtyStr);
-        if (qt) qtyCand = qt.qty;
+        if (qt) { qtyCand = qt.qty; if (!unitCand && qt.unit) unitCand = qt.unit; }
         else {
           for (const tk of qtyStr.split(/\s+/)) {
             const q2 = extractQtyToken(tk);
-            if (q2) { qtyCand = q2.qty; break; }
+            if (q2) { qtyCand = q2.qty; if (!unitCand && q2.unit) unitCand = q2.unit; break; }
           }
         }
       }
@@ -474,6 +476,7 @@
         name: finalName.slice(0, 95),
         sku: (serialStr && !/^\d{1,2}\.?$/.test(serialStr) && !looksLikeHsn(serialStr)) ? serialStr.split(/\s+/)[0] : '',
         qty: Math.abs(solved.qty - Math.round(solved.qty)) < 0.001 ? Math.round(solved.qty) : +solved.qty.toFixed(3),
+        unit: unitCand ? unitCand.toLowerCase() : '',
         price: solved.price > 0 ? +Number(solved.price).toFixed(2) : 0,
         confidence: solved.confident ? 'high' : 'medium',
       });
@@ -674,14 +677,16 @@
     return prev[lb];
   }
 
-  // Extract numeric technical specifications (e.g. "100mm", "1.5sqmm", "16a", "2in", "50kg", "420ml", "18v")
+  // Extract numeric technical specifications across ALL shop types:
+  // Hardware (100mm, 1.5sqmm, 16A, 18V, 2-inch), Kirana (1kg, 5kg, 500ml, 250g),
+  // Cotton/Textile (120gsm, 40s/60s count, 44in), Pharmacy (500mg, 650mg, 100mcg)
   function extractTechSpecs(str) {
     const out = new Map();
     const s = normalizeDigits(str || '').toLowerCase()
       .replace(/(\d+)\s*["”]/g, '$1inch')
       .replace(/(\d+(?:\.\d+)?)\s*sq\.?\s*mm/g, '$1sqmm')
-      .replace(/(\d+(?:\.\d+)?)\s*-\s*(inch|in|mm|cm|m|kg|gm|g|ml|l|ltr|v|w|a|amp|way|core|pc|pcs)\b/g, '$1$2');
-    const re = /(\d+(?:\.\d+)?)\s*(mm|cm|sqmm|inch|in|ft|mtr|m|kg|gm|g|ml|ltr|l|v|w|a|amp|way|core)\b/g;
+      .replace(/(\d+(?:\.\d+)?)\s*-\s*(inch|in|mm|cm|m|kg|gm|g|ml|l|ltr|v|w|a|amp|way|core|gsm|mg|mcg|pc|pcs)\b/g, '$1$2');
+    const re = /(\d+(?:\.\d+)?)\s*(mm|cm|sqmm|inch|in|ft|mtr|m|kg|gm|g|ml|ltr|l|v|w|a|amp|way|core|gsm|mg|mcg)\b/g;
     let m;
     while ((m = re.exec(s))) {
       let unit = m[2];
@@ -692,6 +697,9 @@
       if (unit === 'amp') unit = 'a';
       out.set(unit, parseFloat(m[1]));
     }
+    // Textile yarn count (e.g. "40s", "60s", "2/40s")
+    const yc = s.match(/\b(\d{2,3})s\b/);
+    if (yc) out.set('yarncount', parseFloat(yc[1]));
     return out;
   }
 
@@ -971,7 +979,7 @@
     const normalized = normalizeDigits(rawText || '').replace(/\r\n?/g, '\n').trim();
     if (!normalized) return [];
     const lines = normalized.includes('\n') ? normalized.split('\n') : normalized.split(/[,;]+/);
-    const unitPat = '(?:nos?|pcs?|pieces?|bags?|boxes?|packs?|pkts?|tins?|bottles?|rolls?|sets?|pairs?|coils?|bundles?|kg|kgs|gm|gms|ltr|ltrs|m|mtrs?|ft|nag|nags|peti|katta|bori|dabba|patta|doz|dozen|darjan)';
+    const unitPat = '(?:nos?|pcs?|pieces?|bags?|boxes?|packs?|pkts?|packets?|tins?|bottles?|btl|jars?|rolls?|sets?|pairs?|coils?|bundles?|bdl|kg|kgs|kilos?|gm|gms|grams?|quintal|qtl|tons?|ltr|ltrs|litres?|ml|m|mtr|mtrs?|ft|yards?|yds?|yd|gaj|gaz|thaan|than|thaans|bales?|hanks?|cones?|spools?|bolts?|sarees?|suits?|nag|nags|peti|katta|bori|dabba|patta|pouches?|sachets?|trays?|crates?|strips?|tubes?|vials?|tabs?|caps?|doz|dozen|darjan)';
     const out = [];
 
     for (let ln of lines) {
@@ -979,34 +987,36 @@
       ln = ln.replace(/^\s*(?:[-•*]|\d+[.)])\s+/, '').trim();
       if (!ln || ln.length < 2 || NOISE_LINE_RE.test(ln)) continue;
 
-      // Pattern A: Pipe-separated "Qty: 4 | Bosch Grinder | Rs 2750" or "Bosch Grinder | 4 | 2750"
+      // Pattern A: Pipe-separated "Qty: 4 | Bosch Grinder | Rs 2750" or "Cotton Poplin | 12.5 mtr | 140"
       if (ln.includes('|')) {
         const parts = ln.split('|').map(s => s.trim()).filter(Boolean);
-        let name = '', qty = 0, price = 0;
+        let name = '', qty = 0, price = 0, unit = '';
         for (const p of parts) {
           const qt = extractQtyToken(p);
-          if (!qty && qt) { qty = qt.qty; continue; }
+          if (!qty && qt) { qty = qt.qty; unit = qt.unit || ''; continue; }
           if (/^(?:rs\.?|inr|₹|\$)/i.test(p)) { const pv = cleanNum(p, true); if (pv) { price = pv; continue; } }
           if (!name && /[a-z]{2}/i.test(p)) { name = p; continue; }
           const nv = cleanNum(p, true);
           if (nv) { if (!qty && nv <= 500) qty = nv; else if (!price) price = nv; }
         }
-        if (name && qty > 0) { out.push({ name: name.slice(0, 90), qty, price, confidence: 'high' }); continue; }
+        if (name && qty > 0) { out.push({ name: name.slice(0, 90), qty, unit: unit.toLowerCase(), price, confidence: 'high' }); continue; }
       }
 
-      // Pattern B: Parenthesized qty "Stanley Tape 5m (8 pcs) Rs.540"
-      let m = ln.match(new RegExp(`^(.+?)\\s*\\(\\s*(\\d+(?:\\.\\d+)?)\\s*${unitPat}?\\.?\\s*\\)(?:\\s*(?:@|rs\\.?|₹|\\$|=|-)?\\s*(\\d[\\d,]*(?:\\.\\d+)?))?$`, 'i'));
+      // Pattern B: Parenthesized qty "Stanley Tape 5m (8 pcs) Rs.540" or "Pure Cotton Poplin (12.5 mtr) Rs.140"
+      let m = ln.match(new RegExp(`^(.+?)\\s*\\(\\s*(\\d+(?:\\.\\d+)?)\\s*(${unitPat})?\\.?\\s*\\)(?:\\s*(?:@|rs\\.?|₹|\\$|=|-)?\\s*(\\d[\\d,]*(?:\\.\\d+)?))?$`, 'i'));
       if (m && /[a-z]{2}/i.test(m[1])) {
         const qty = parseFloat(m[2]);
-        const price = m[3] ? (cleanNum(m[3], false) || 0) : 0;
+        const unit = m[3] ? m[3].toLowerCase() : '';
+        const price = m[4] ? (cleanNum(m[4], false) || 0) : 0;
         const name = m[1].trim();
-        if (qty > 0 && name) { out.push({ name: name.slice(0, 90), qty, price, confidence: 'high' }); continue; }
+        if (qty > 0 && name) { out.push({ name: name.slice(0, 90), qty, unit, price, confidence: 'high' }); continue; }
       }
 
-      // Pattern C: Leading qty "5 cement bag @ 380", "2x bosch grinder", "10 nag pvc pipe = 1450"
+      // Pattern C: Leading qty "5 kg toor dal @ 145", "12.5 mtr cotton poplin @ 140", "2x bosch grinder", "10 nag pvc pipe = 1450"
       m = ln.match(new RegExp(`^(\\d+(?:\\.\\d+)?)\\s*(?:x|×|\\*)?\\s*(?:(${unitPat})\\b\\.?\\s+)?(.+)$`, 'i'));
       if (m && /[a-z]{2}/i.test(m[3])) {
         const qty = parseFloat(m[1]);
+        const unit = m[2] ? m[2].toLowerCase() : '';
         let price = 0;
         let name = m[3].trim();
         const pm = name.match(/\s*(?:@|rs\.?|₹|\$)\s*([\d,]+(?:\.\d+)?)\s*(?:\/\-)?\s*$/i);
@@ -1020,16 +1030,17 @@
           }
         }
         name = name.replace(/\s*[-:@=]\s*[\d,.]+$/, '').trim();
-        if (qty > 0 && name) { out.push({ name: name.slice(0, 90), qty, price, confidence: 'high' }); continue; }
+        if (qty > 0 && name) { out.push({ name: name.slice(0, 90), qty, unit, price, confidence: 'high' }); continue; }
       }
 
-      // Pattern D: Trailing qty "bosch grinder - 2 pcs @ 2750", "pvc pipe 2in x 10", "cement 50kg : 5 bags"
-      m = ln.match(new RegExp(`^(.+?)\\s*(?:[-:=]|x|×|\\*|qty\\.?\\s*[:\\-]?)\\s*(\\d+(?:\\.\\d+)?)\\s*${unitPat}?(?:\\s*(?:@|rs\\.?|₹|\\$|-)\\s*([\\d,]+(?:\\.\\d+)?))?(?:\\s*\\/\\-)?$`, 'i'));
+      // Pattern D: Trailing qty "cotton poplin white - 12.5 mtr @ 140", "toor dal : 2.5 kg", "bosch grinder x 2"
+      m = ln.match(new RegExp(`^(.+?)\\s*(?:[-:=]|x|×|\\*|qty\\.?\\s*[:\\-]?)\\s*(\\d+(?:\\.\\d+)?)\\s*(${unitPat})?(?:\\s*(?:@|rs\\.?|₹|\\$|-)\\s*([\\d,]+(?:\\.\\d+)?))?(?:\\s*\\/\\-)?$`, 'i'));
       if (m && /[a-z]{2}/i.test(m[1])) {
         const qty = parseFloat(m[2]);
-        const price = m[3] ? (cleanNum(m[3], false) || 0) : 0;
+        const unit = m[3] ? m[3].toLowerCase() : '';
+        const price = m[4] ? (cleanNum(m[4], false) || 0) : 0;
         const name = m[1].trim();
-        if (qty > 0 && name) { out.push({ name: name.slice(0, 90), qty, price, confidence: 'high' }); continue; }
+        if (qty > 0 && name) { out.push({ name: name.slice(0, 90), qty, unit, price, confidence: 'high' }); continue; }
       }
     }
     return out;
