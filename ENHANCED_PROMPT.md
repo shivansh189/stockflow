@@ -1,18 +1,41 @@
-# Enhanced Prompt & Upgrade Specification — StockFlow v40
+# Enhanced Production Optimization Prompt — StockFlow (v44)
 
 ## Enhanced Prompt
 
-> **Upgrade and redeploy the existing `shivansh189/stockflow` repository (GitHub Pages + Vercel) into a rock-solid, universally usable Stock & Smart Bill Manager that never locks users out, organizes inventory by quantity and serial number, accurately reads *any* real-world bill (printed invoices, thermal receipts, phone photos, PDFs, CSV, Excel) in BOTH Add Stock and Deduct Stock modes, and preserves every existing business feature (GST/Non-GST billing, Bill Formats, Purchases, Khata, Parties, Payments, Sales Returns, Barcode Scanner, Profit Estimate, Serial Numbers, PWA, and optional Cloud Sync).**
+> **Audit the full Performance, Security, Reliability, Scalability, and Premium UI checklist against StockFlow's real architecture (Vercel Edge CDN + Static PWA + Serverless API + Optional Supabase Sync), implement every applicable production-grade optimization cleanly without bloat or fake abstractions, and verify everything end-to-end on the live deployment.**
 >
-> ### Root Issues Diagnosed & Fixed
-> 1. **Fatal Login Lockout on Deployment**: The live site booted into an undismissible fullscreen Supabase login screen (`showLoginGate()`). Because the free Supabase backend paused after inactivity, users could not sign in OR dismiss the screen, making the deployed site appear broken/removed.
->    - **Fix**: Boot directly into full-featured **Local Mode** (instant offline persistence in `localStorage`) with a non-blocking **☁ Cloud Save / Sign In** badge in the topbar, a 5s session timeout guard, and an explicit **"Continue Offline (No Sign-in)"** option.
-> 2. **Missing Bill Upload in Deduct Stock**: Previously, only *Add Stock* allowed bill upload; *Deduct Stock* only had a manual single-item form.
->    - **Fix**: Add full **`📄 Bill / Sheet Upload (AI)`** inside **Deduct Stock** AND make the **Bill Analysis Modal dual-mode (`➕ Add Stock` / `➖ Deduct Stock`)** with live image thumbnail preview, `Current → After` quantity impact per row, shortage warnings, optional reason & "Count in Today's Sales" toggle, and atomic validation.
-> 3. **Duplicate DOM IDs Breaking OCR Progress**: `#modal-bill` and the Add Stock page shared duplicate IDs (`bill-progress-wrap`, `bill-status`), breaking progress and status feedback.
->    - **Fix**: Dedicated unique modal IDs (`modal-bill-status`, `modal-bill-progress-*`) + clean inline status updates.
-> 4. **Missing Quantity-Based Stock Organization**: Stock table showed items in raw insertion order with no sort/filter/export.
->    - **Fix**: Sort by **Quantity (Low→High default, High→Low)**, **SKU/Serial**, **Name**, or **Stock Value**; filter by **Status** (`Low`, `Out`, `In Stock`) & **Category**; inline **`−` / `+`** quick steppers; **Export CSV / Excel** + downloadable CSV template.
-> 5. **Bill OCR & Parser Edge Cases**: Leading `2 x Item`, `5 pcs Item`, 2-line `3 bag @ 390` receipts, embedded product specs (`12mm`, `50kg`), SKU/barcode matching, and fuzzy matching against typos.
->    - **Fix**: Enhanced multi-pattern parser + SKU/part-number/token-fuzzy matcher + optional **AI Vision Boost** (Google Gemini / OpenAI API key configurable in *Settings*) + 1-click **Sample Purchase & Sales Bill** testers.
-> 6. **Productivity & Safety Upgrades**: One-click **↩️ Undo** on Transactions (reverses individual or entire bill batches), customizable **Currency** (`₹`, `$`, `€`, `£`) & **Low-Stock Default**, JSON backup/restore, and `vercel.json` + service worker v40 cache busting so deploys update immediately.
+> ### What Applies & Is Implemented
+>
+> #### 1. Performance & Optimization (Fast)
+> - **Vercel Edge CDN + Brotli Compression + Browser Caching**: Configured immutable long-term caching on static icons and network-first/stale-while-revalidate caching in `sw.js` (`v44`), with automatic Brotli/Gzip & global CDN via Vercel.
+> - **Debounced Search (`160ms`)**: Eliminates redundant DOM re-renders during fast typing in Inventory and Transactions.
+> - **Smart Pagination (`50 items/page`)**: Keeps table rendering instantaneous even with 1,000+ products or transactions.
+> - **Duplicate Request Prevention & Idempotency Keys**: In-flight locks + submission idempotency tokens guarantee double-clicks can never duplicate bill additions, deductions, or cloud pushes.
+> - **Lazy-Loaded Images & Zero Layout Shift**: Explicit image sizing, `loading="lazy"`, `decoding="async"`, and WebP/Canvas compression for uploaded bill templates.
+> - **Scroll Position Preservation**: Remembers and restores scroll position per view during navigation.
+>
+> #### 2. Security (Secure)
+> - **Strict Security & CSP Headers (`vercel.json`)**: `Content-Security-Policy`, `Strict-Transport-Security` (Force HTTPS), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, and `Permissions-Policy`.
+> - **Server-Side AI Vision Proxy (`api/vision.js`)**: Keeps `GEMINI_API_KEY` / `OPENAI_API_KEY` on the server (Vercel Env Vars) with server-side input validation, strict payload size limits, per-IP rate limiting, 25s timeout, and structured JSON logging (gracefully falling back to client key or offline OCR when unconfigured).
+> - **Strict Upload Validation**: Enforces allowed MIME types/extensions and file size caps (`15 MB` bills, `5 MB` templates/backups) before reading.
+> - **Tamper-Evident Hash-Chained Audit Log**: Every stock movement is chained with a SHA-256 hash (`prevHash` → `hash` via Web Crypto API) with a one-click **Verify Integrity** check in Transactions & Diagnostics.
+> - **Unified Auth Error Text**: Login errors normalize to a single safe message so account existence is never leaked.
+>
+> #### 3. Reliability & Observability (Reliable)
+> - **Health Check Endpoint (`api/health.js`)** + **System Diagnostics Panel** in Settings (live p95 OCR/render latency, storage quota monitor, error log viewer, audit verification).
+> - **Circuit Breaker & API Timeouts**: Automatically pauses cloud sync retries for 60s after 3 consecutive network failures instead of hammering an unreachable backend.
+> - **Global Error Boundary & Structured Error Log**: Catches uncaught runtime/promise errors and displays a clean Error State with Retry if a page render fails.
+> - **Automated Rolling Local Backups**: Automatically snapshots daily restore points in `localStorage` with one-click Restore & Rollback.
+> - **Feature Flags**: Clean runtime toggles in Settings (Onboarding Tips, Audit Chain Hashing, Compact Density, Keyboard Shortcuts).
+>
+> #### 4. Premium UI & Accessibility (Looks Good & Premium UI)
+> - **`Ctrl+K` / `⌘K` Command Palette**: Instant keyboard-driven navigation, product lookup, and quick actions (`ArrowUp`/`ArrowDown`/`Enter`/`Escape`).
+> - **Deep Links (`#dashboard`, `#stock`, `#add`, `#deduct`, `#billing`, `#transactions`, `#settings`, etc.)** with native browser Back/Forward support.
+> - **Inventory Bulk Actions**: Multi-select checkboxes with floating Bulk Action Bar (Bulk +/− Qty, Bulk Category Change, Export Selected CSV, Bulk Delete).
+> - **Country & Locale-Aware Currency & Dates**: `Intl.NumberFormat` & `Intl.DateTimeFormat` presets (India `en-IN / ₹`, US `en-US / $`, UK `en-GB / £`, EU `de-DE / €`, UAE `en-AE / AED`, Japan `ja-JP / ¥`).
+> - **Form Draft Autosave & Restore**: Automatically preserves unsaved Product, Invoice, and Purchase form drafts across accidental closes/refreshes.
+> - **Skippable Interactive Onboarding Tour**, **Skeleton Loaders**, **Reduced Motion (`prefers-reduced-motion`)**, **Tooltips**, and **WCAG AA Contrast**.
+>
+> ### Infrastructure Items Handled by Platform / Out of Scope for Static PWA
+> - *Handled automatically by Vercel Edge & Supabase*: Global CDN, Brotli compression, HTTPS/TLS, Edge DDoS protection, Supabase Postgres RLS & OAuth/OTP token rotation.
+> - *Not applicable to a client-first PWA (would require dedicated multi-service backend)*: Redis cluster, Argon2id custom password server, SQL N+1 / DB connection pooling, multi-region Kubernetes load balancing, mTLS between microservices, Kafka event streaming, service discovery, and materialized DB views.

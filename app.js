@@ -24,6 +24,15 @@ let editingProductId = null;
 let stockSort = 'qty_asc';
 let stockStatusFilter = 'all';
 let stockCategoryFilter = 'all';
+let stockPage = 1;
+const STOCK_PAGE_SIZE = 50;
+let txPage = 1;
+const TX_PAGE_SIZE = 50;
+const selectedProductIds = new Set();
+const pageScrollPos = {};
+let cmdSelectedIdx = 0;
+let cmdItemsCache = [];
+let tourStep = 0;
 const PAGE_TITLES = {
   dashboard: ['Overview', 'Inventory, sales & stock health at a glance'],
   stock: ['Inventory', 'Organized by quantity, serial number & stock status'],
@@ -91,7 +100,14 @@ function updateSidebarBadges() {
 }
 
 function getCurrency() { return (state.settings && state.settings.currency) ? state.settings.currency : '₹'; }
+function getLocale() { return (state.settings && state.settings.locale) ? state.settings.locale : 'en-IN'; }
 function getLowStockDefault() { const v = state.settings ? num(state.settings.lowStockDefault) : LOW_STOCK_DEFAULT; return v > 0 ? v : LOW_STOCK_DEFAULT; }
+function applyCompactFlag() {
+  try {
+    const compact = window.SF && SF.getFlags().compactTables;
+    if (document.documentElement) document.documentElement.setAttribute('data-compact', compact ? 'true' : 'false');
+  } catch (e) {}
+}
 function loadAiConfig() {
   try {
     const raw = JSON.parse(localStorage.getItem(AI_CFG_KEY) || 'null');
@@ -118,9 +134,9 @@ function generateUniqueSku(name) {
 const $ = (id) => document.getElementById(id);
 function num(v) { const n = parseFloat(v); return isFinite(n) ? n : 0; }
 function esc(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
-function fmtMoney(n) { return getCurrency() + num(n).toFixed(2); }
+function fmtMoney(n) { return (window.SF && SF.formatMoney) ? SF.formatMoney(n, getLocale(), getCurrency()) : (getCurrency() + num(n).toFixed(2)); }
 function confirmDialog(msg, onYes) { if (window.confirm(msg)) onYes(); }
-function fmtDate(iso) { const d = new Date(iso); return d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
+function fmtDate(iso) { return (window.SF && SF.formatDate) ? SF.formatDate(iso, getLocale()) : (new Date(iso).toLocaleDateString() + ' ' + new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })); }
 
 function toast(msg, type) {
   type = type || 'info';
@@ -154,7 +170,7 @@ function loadState() {
       state.returns = d.returns || [];
       state.billFormats = d.billFormats || [];
       state.manualSales = d.manualSales || [];
-      state.settings = Object.assign({ currency: '₹', lowStockDefault: 5 }, d.settings || {});
+      state.settings = Object.assign({ currency: '₹', locale: 'en-IN', lowStockDefault: 5 }, d.settings || {});
       migrateState();
       return;
     }
@@ -164,7 +180,8 @@ function loadState() {
 }
 function saveState() {
   try { localStorage.setItem(DB_KEY, JSON.stringify(state)); } catch (e) {}
-  if (window.CloudSync && cloudSessionEmail) {
+  if (window.SF && SF.maybeAutoBackup) SF.maybeAutoBackup(state);
+  if (window.CloudSync && cloudSessionEmail && (!window.SF || SF.circuit.canRequest())) {
     if (cloudPushTimer) clearTimeout(cloudPushTimer);
     cloudPushTimer = setTimeout(function () { cloudPushTimer = null; doCloudPush(true); }, 1200);
   }
@@ -230,9 +247,18 @@ function seedState() {
 }
 loadState();
 
-/* ---------------- navigation & render ---------------- */
-function setPage(page) {
+/* ---------------- navigation, deep links & error-bounded render ---------------- */
+function setPage(page, fromHash) {
+  if (!PAGE_TITLES[page]) page = 'dashboard';
+  // Preserve scroll position of page we're leaving
+  try { pageScrollPos[currentPage] = window.scrollY || 0; } catch (e) {}
   currentPage = page;
+  if (!fromHash && typeof window !== 'undefined' && window.location) {
+    const targetHash = '#' + page;
+    if (window.location.hash !== targetHash) {
+      try { history.pushState(null, '', targetHash); } catch (e) { window.location.hash = targetHash; }
+    }
+  }
   const SIDE_ACT = 'nav-' + page;
   document.querySelectorAll('.sidebar .nav-item').forEach(b => b.classList.toggle('active', b.dataset.action === SIDE_ACT));
   const MOBILE_ACTIVE = { dashboard: 'nav-dashboard', stock: 'nav-stock', add: 'goto-add-bill', deduct: 'goto-add-bill', billing: 'nav-billing', more: 'nav-more' };
@@ -241,32 +267,48 @@ function setPage(page) {
   const [title, sub] = PAGE_TITLES[page] || PAGE_TITLES.dashboard;
   document.getElementById('page-title').textContent = title;
   document.getElementById('page-sub').textContent = sub;
-  window.scrollTo({ top: 0 });
   render();
+  // Restore scroll position cleanly
+  try { window.scrollTo({ top: pageScrollPos[page] || 0 }); } catch (e) {}
 }
 
 function render() {
+  const t0 = Date.now();
   closeQuickSheet();
   updateSidebarBadges();
+  applyCompactFlag();
   const host = document.getElementById('page');
   let html = '';
-  switch (currentPage) {
-    case 'dashboard': html = renderDashboard(); break;
-    case 'stock': html = renderStock(); break;
-    case 'add': html = renderAddStock(); break;
-    case 'deduct': html = renderDeduct(); break;
-    case 'purchases': html = renderPurchases(); break;
-    case 'billing': html = renderBilling(); break;
-    case 'returns': html = renderReturns(); break;
-    case 'profit': html = renderProfit(); break;
-    case 'serials': html = renderSerials(); break;
-    case 'parties': html = renderParties(); break;
-    case 'transactions': html = renderTransactions(); break;
-    case 'sync': html = renderSync(); break;
-    case 'settings': html = renderSettings(); break;
-    case 'more': html = renderMore(); break;
+  try {
+    switch (currentPage) {
+      case 'dashboard': html = renderDashboard(); break;
+      case 'stock': html = renderStock(); break;
+      case 'add': html = renderAddStock(); break;
+      case 'deduct': html = renderDeduct(); break;
+      case 'purchases': html = renderPurchases(); break;
+      case 'billing': html = renderBilling(); break;
+      case 'returns': html = renderReturns(); break;
+      case 'profit': html = renderProfit(); break;
+      case 'serials': html = renderSerials(); break;
+      case 'parties': html = renderParties(); break;
+      case 'transactions': html = renderTransactions(); break;
+      case 'sync': html = renderSync(); break;
+      case 'settings': html = renderSettings(); break;
+      case 'more': html = renderMore(); break;
+    }
+    host.innerHTML = html;
+    if (window.SF && SF.recordLatency) SF.recordLatency('render', Date.now() - t0);
+  } catch (err) {
+    if (window.SF && SF.logEvent) SF.logEvent('error', 'render_exception', { page: currentPage, msg: String(err && err.message ? err.message : err) });
+    host.innerHTML = `<div class="error-card">
+      <h3 style="margin:0 0 6px;justify-content:center">Something went wrong rendering this screen</h3>
+      <p style="margin:0 0 14px;font-size:13px">${esc(err && err.message ? err.message : 'Unexpected UI error')}</p>
+      <div style="display:flex;gap:8px;justify-content:center">
+        <button class="btn btn-primary btn-sm" data-action="retry-render">Retry</button>
+        <button class="btn btn-sm" data-action="nav-dashboard">Go to Overview</button>
+      </div>
+    </div>`;
   }
-  host.innerHTML = html;
 }
 
 /* ---------------- quick-create sheet ---------------- */
@@ -531,7 +573,17 @@ function getFilteredSortedStock(qOverride) {
 }
 
 function renderStock() {
-  const rows = getFilteredSortedStock();
+  const allRows = getFilteredSortedStock();
+  const totalPages = Math.max(1, Math.ceil(allRows.length / STOCK_PAGE_SIZE));
+  if (stockPage > totalPages) stockPage = totalPages;
+  if (stockPage < 1) stockPage = 1;
+  const startIdx = (stockPage - 1) * STOCK_PAGE_SIZE;
+  const pageRows = allRows.slice(startIdx, startIdx + STOCK_PAGE_SIZE);
+  // Prune any deleted product IDs from selection
+  const existingSet = new Set(state.products.map(p => p.id));
+  Array.from(selectedProductIds).forEach(id => { if (!existingSet.has(id)) selectedProductIds.delete(id); });
+  const allPageChecked = pageRows.length > 0 && pageRows.every(p => selectedProductIds.has(p.id));
+
   const cats = Array.from(new Set(state.products.map(p => p.category || 'General'))).sort();
   const cntAll = state.products.length;
   const cntOut = state.products.filter(p => (p.quantity || 0) <= 0).length;
@@ -560,23 +612,47 @@ function renderStock() {
       <button type="button" class="seg-pill ${stockStatusFilter === 'ok' ? 'active' : ''}" data-action="stock-status-pill" data-status="ok"><span class="dot dot-ok"></span> In Stock <span class="seg-count">${cntOk}</span></button>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <select id="stock-sort" onchange="stockSort=this.value; renderStock()">
+      <select id="stock-sort" onchange="stockSort=this.value; stockPage=1; renderStock()">
         <option value="qty_asc" ${stockSort === 'qty_asc' ? 'selected' : ''}>Sort: Quantity (Low → High)</option>
         <option value="qty_desc" ${stockSort === 'qty_desc' ? 'selected' : ''}>Sort: Quantity (High → Low)</option>
         <option value="sku" ${stockSort === 'sku' ? 'selected' : ''}>Sort: Serial / SKU (A–Z)</option>
         <option value="name" ${stockSort === 'name' ? 'selected' : ''}>Sort: Name (A–Z)</option>
         <option value="value_desc" ${stockSort === 'value_desc' ? 'selected' : ''}>Sort: Highest Value</option>
       </select>
-      <select id="stock-cat-filter" onchange="stockCategoryFilter=this.value; renderStock()">
+      <select id="stock-cat-filter" onchange="stockCategoryFilter=this.value; stockPage=1; renderStock()">
         <option value="all" ${stockCategoryFilter === 'all' ? 'selected' : ''}>All Categories</option>
         ${cats.map(c => `<option value="${esc(c)}" ${stockCategoryFilter === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
       </select>
     </div>
   </div>`;
+
+  if (selectedProductIds.size > 0) {
+    html += `<div class="bulk-bar">
+      <span>${selectedProductIds.size} product${selectedProductIds.size > 1 ? 's' : ''} selected</span>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button type="button" class="btn btn-sm" data-action="bulk-add-qty">+5 Qty</button>
+        <button type="button" class="btn btn-sm" data-action="bulk-set-cat">Set Category</button>
+        <button type="button" class="btn btn-sm" data-action="bulk-export-csv">Export Selected</button>
+        <button type="button" class="btn btn-sm" data-action="bulk-delete">Delete</button>
+        <button type="button" class="btn btn-sm" data-action="bulk-clear">Clear</button>
+      </div>
+    </div>`;
+  }
+
   html += `<div class="card table-card"><div class="table-wrap"><table class="data">`;
-  html += `<thead><tr><th>Product</th><th>SKU / Serial</th><th>Category</th><th>Unit Price</th><th>Quantity</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead><tbody id="stock-tbody">`;
-  html += stockRowsHtml(rows);
-  html += `</tbody></table></div></div>`;
+  html += `<thead><tr><th style="width:36px"><input type="checkbox" ${allPageChecked ? 'checked' : ''} onchange="toggleSelectAllStock(this.checked)" aria-label="Select all products on page"></th><th>Product</th><th>SKU / Serial</th><th>Category</th><th>Unit Price</th><th>Quantity</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead><tbody id="stock-tbody">`;
+  html += stockRowsHtml(pageRows);
+  html += `</tbody></table></div>`;
+  if (allRows.length > STOCK_PAGE_SIZE) {
+    html += `<div class="pager-bar">
+      <span>Showing ${startIdx + 1}–${Math.min(startIdx + STOCK_PAGE_SIZE, allRows.length)} of ${allRows.length} products</span>
+      <div style="display:flex;gap:6px">
+        <button type="button" class="btn btn-sm" data-action="stock-page" data-page="${stockPage - 1}" ${stockPage <= 1 ? 'disabled' : ''}>Prev</button>
+        <button type="button" class="btn btn-sm" data-action="stock-page" data-page="${stockPage + 1}" ${stockPage >= totalPages ? 'disabled' : ''}>Next</button>
+      </div>
+    </div>`;
+  }
+  html += `</div>`;
   $('page').innerHTML = html;
   setTopbarActions(`<button class="btn btn-sm btn-primary" data-action="product-new"><span class="ic">${IC.plus}</span> New Product</button>`);
   return html;
@@ -585,7 +661,7 @@ function renderStock() {
 function stockRowsHtml(rows) {
   let html = '';
   if (rows.length === 0) {
-    html += `<tr><td colspan="7"><div class="empty">No matching products. Add one manually or upload a bill / spreadsheet.</div></td></tr>`;
+    html += `<tr><td colspan="8"><div class="empty">No matching products. Add one manually or upload a bill / spreadsheet.</div></td></tr>`;
   }
   rows.forEach(p => {
     const st = stockStatus(p);
@@ -594,7 +670,9 @@ function stockRowsHtml(rows) {
     const fillPct = q <= 0 ? 0 : Math.min(100, Math.round((q / (th * 3)) * 100));
     const fillCol = q <= 0 ? 'var(--danger)' : (q <= th ? 'var(--warning)' : 'var(--success)');
     const dotCls = q <= 0 ? 'dot-out' : (q <= th ? 'dot-low' : 'dot-ok');
+    const checked = selectedProductIds.has(p.id) ? 'checked' : '';
     html += `<tr>
+      <td><input type="checkbox" ${checked} onchange="toggleSelectProduct('${p.id}', this.checked)" aria-label="Select ${esc(p.name)}"></td>
       <td>
         <div class="strong">${esc(p.name)}</div>
         ${(p.brand || p.partNumber) ? `<div class="muted" style="font-size:11.5px">${esc([p.brand, p.partNumber].filter(Boolean).join(' · '))}</div>` : ''}
@@ -622,6 +700,65 @@ function stockRowsHtml(rows) {
     </tr>`;
   });
   return html;
+}
+
+function toggleSelectProduct(id, on) {
+  if (on) selectedProductIds.add(id);
+  else selectedProductIds.delete(id);
+  renderStock();
+}
+function toggleSelectAllStock(on) {
+  const rows = getFilteredSortedStock().slice((stockPage - 1) * STOCK_PAGE_SIZE, stockPage * STOCK_PAGE_SIZE);
+  rows.forEach(p => { if (on) selectedProductIds.add(p.id); else selectedProductIds.delete(p.id); });
+  renderStock();
+}
+function runBulkAction(kind) {
+  const ids = Array.from(selectedProductIds);
+  if (!ids.length) return;
+  if (kind === 'clear') { selectedProductIds.clear(); renderStock(); return; }
+  if (kind === 'add5') {
+    const batchId = 'b-' + uid();
+    ids.forEach(id => {
+      const p = state.products.find(x => x.id === id);
+      if (p) addStockEntry({ productId: p.id, name: p.name, quantity: 5, source: 'manual', note: 'Bulk +5', batchId });
+    });
+    selectedProductIds.clear();
+    toast(`Added +5 units to ${ids.length} products`, 'success');
+    renderStock();
+    return;
+  }
+  if (kind === 'category') {
+    const cat = window.prompt('Enter new category name for selected products:', '');
+    if (cat === null) return;
+    ids.forEach(id => {
+      const p = state.products.find(x => x.id === id);
+      if (p) p.category = cat.trim() || 'General';
+    });
+    selectedProductIds.clear();
+    saveState();
+    renderStock();
+    toast(`Updated category for ${ids.length} products`, 'success');
+    return;
+  }
+  if (kind === 'export') {
+    const rows = state.products.filter(p => selectedProductIds.has(p.id));
+    const hdr = ['SKU', 'Product Name', 'Category', 'Quantity', 'Unit Price', 'Stock Value'];
+    const escCsv = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+    const lines = [hdr.map(escCsv).join(',')].concat(rows.map(p => [p.sku || '', p.name || '', p.category || 'General', p.quantity || 0, num(p.unitPrice).toFixed(2), (num(p.quantity) * num(p.unitPrice)).toFixed(2)].map(escCsv).join(',')));
+    downloadBlob(lines.join('\r\n'), 'stockflow_selected.csv', 'text/csv;charset=utf-8');
+    toast(`Exported ${rows.length} selected products`, 'success');
+    return;
+  }
+  if (kind === 'delete') {
+    confirmDialog(`Delete ${ids.length} selected product(s)? This cannot be undone.`, function () {
+      const drop = new Set(ids);
+      state.products = state.products.filter(p => !drop.has(p.id));
+      selectedProductIds.clear();
+      saveState();
+      renderStock();
+      toast(`Deleted ${ids.length} products`, 'info');
+    });
+  }
 }
 
 function quickStepStock(productId, delta) {
@@ -694,12 +831,24 @@ function downloadCsvTemplate() {
   toast('📄 Template downloaded — edit in Excel and upload in Add Stock!', 'success');
 }
 
-/* live stock search — updates only the table (input keeps its focus while typing) */
+/* debounced live stock search — updates only the table (input keeps focus) */
+const _debouncedStockFilter = (window.SF && SF.debounce)
+  ? SF.debounce(function (q) {
+      stockPage = 1;
+      const tbody = document.getElementById('stock-tbody');
+      if (!tbody) return;
+      tbody.innerHTML = stockRowsHtml(getFilteredSortedStock(q).slice(0, STOCK_PAGE_SIZE));
+    }, 150)
+  : function (q) {
+      stockPage = 1;
+      const tbody = document.getElementById('stock-tbody');
+      if (!tbody) return;
+      tbody.innerHTML = stockRowsHtml(getFilteredSortedStock(q).slice(0, STOCK_PAGE_SIZE));
+    };
+
 function stockSearchInput(q) {
   stockQuery = q;
-  const tbody = document.getElementById('stock-tbody');
-  if (!tbody) return;
-  tbody.innerHTML = stockRowsHtml(getFilteredSortedStock(q));
+  _debouncedStockFilter(q);
 }
 
 /* ---------------- add stock ---------------- */
@@ -853,17 +1002,34 @@ function setBillProgress(pct, label) {
   document.getElementById('modal-bill-progress-text').textContent = label || (Math.round(pct) + '%');
 }
 
-/* Optional AI Vision boost (Gemini / OpenAI) for messy or handwritten bills */
+/* Optional AI Vision boost: tries server-side /api/vision first (keeps API keys on server),
+   then falls back to user's local browser key if configured, then offline Tesseract.js */
 async function extractBillWithAI(file) {
   const cfg = loadAiConfig();
-  if (!cfg.apiKey || (cfg.provider !== 'gemini' && cfg.provider !== 'openai')) return null;
-  const prompt = 'Extract every purchased/sold product line item from this bill. Do NOT include subtotals, grand totals, GST/tax, shipping, or headers. Return ONLY a JSON array of objects with keys: "sku" (string or ""), "name" (string), "qty" (positive number), "price" (unit price number or 0).';
   const buf = await file.arrayBuffer();
   const bytes = new Uint8Array(buf);
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   const b64 = btoa(bin);
   const mime = file.type || 'image/png';
+
+  // 1. Try server-side proxy (/api/vision) if user selected server/AI mode
+  if (cfg.provider === 'server' || (cfg.provider !== 'none' && !cfg.apiKey)) {
+    try {
+      const resp = await fetch('/api/vision', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mime, imageBase64: b64, provider: cfg.provider }),
+      });
+      if (resp.ok) {
+        const j = await resp.json();
+        if (j && Array.isArray(j.items) && j.items.length) return j.items;
+      }
+    } catch (e) {}
+  }
+
+  if (!cfg.apiKey || (cfg.provider !== 'gemini' && cfg.provider !== 'openai')) return null;
+  const prompt = 'Extract every purchased/sold product line item from this bill. Do NOT include subtotals, grand totals, GST/tax, shipping, or headers. Return ONLY a JSON array of objects with keys: "sku" (string or ""), "name" (string), "qty" (positive number), "price" (unit price number or 0).';
   try {
     let text = '';
     if (cfg.provider === 'gemini') {
@@ -996,8 +1162,15 @@ function runSampleBillTest(mode) {
 /* route the uploaded file by type: image / pdf / csv / excel */
 async function runBillAnalysis(file, mode) {
   if (!file) return;
+  if (bill.busy) { toast('A bill is already being analyzed — please wait', 'info'); return; }
+  if (window.SF && SF.validateUpload) {
+    const v = SF.validateUpload(file, 'bill');
+    if (!v.ok) { toast(v.error, 'error'); return; }
+  }
+  const ocrStarted = Date.now();
   bill.busy = true;
   bill.mode = mode === 'deduct' ? 'deduct' : 'add';
+  bill.commitKey = 'commit-' + uid();
   billItems = [];
   billMeta = { hasGst: false, gstin: '', rawText: '', kind: '' };
   if (bill.previewUrl) { try { URL.revokeObjectURL(bill.previewUrl); } catch (e) {} bill.previewUrl = ''; }
@@ -1029,12 +1202,13 @@ async function runBillAnalysis(file, mode) {
     if (file.type && file.type.indexOf('image/') === 0) {
       billMeta.kind = 'image';
       const aiCfg = loadAiConfig();
-      if (aiCfg.apiKey && (aiCfg.provider === 'gemini' || aiCfg.provider === 'openai')) {
-        setBillStatus('🤖 Reading bill with AI Vision (' + aiCfg.provider + ')…');
+      if (aiCfg.provider === 'server' || (aiCfg.apiKey && (aiCfg.provider === 'gemini' || aiCfg.provider === 'openai'))) {
+        setBillStatus('Reading bill with AI Vision…');
         setBillProgress(35, 'Analyzing with AI Vision…');
         const aiItems = await extractBillWithAI(file);
         if (aiItems && aiItems.length) {
           billMeta.rawText = 'Extracted via AI Vision (' + aiCfg.provider + ')';
+          if (window.SF && SF.recordLatency) SF.recordLatency('ocr', Date.now() - ocrStarted);
           finishBillAnalysis(aiItems, 'image (AI Vision)');
           clearTimeout(watchdog);
           bill.busy = false;
@@ -1084,6 +1258,7 @@ async function runBillAnalysis(file, mode) {
           if (e2 && /could not be drawn/i.test(String(e2.message))) throw e2;
         }
       }
+      if (window.SF && SF.recordLatency) SF.recordLatency('ocr', Date.now() - ocrStarted);
       finishBillAnalysis(items, billMeta.kind === 'image' ? 'image' : 'pdf');
     }
   } catch (err) {
@@ -2183,6 +2358,7 @@ function finishBillAnalysis(items, kind) {
 
 function openBillModal(items) {
   billItems = (items && items.length) ? items : [emptyBillItem()];
+  if (!bill.commitKey) bill.commitKey = 'commit-' + uid();
   applyBillModeUi();
   renderBillItems();
   document.getElementById('modal-bill').removeAttribute('hidden');
@@ -2324,6 +2500,11 @@ function handleBillConfirm(e) {
   });
   const valid = billItems.filter(it => it.name && it.name.trim() && it.qty > 0);
   if (valid.length === 0) { toast('Add at least one item with a name and quantity', 'error'); return; }
+  const idempKey = bill.commitKey || ('commit-' + uid());
+  if (window.SF && !SF.beginIdempotent(idempKey)) {
+    toast('Already processing this bill — prevented duplicate update', 'info');
+    return;
+  }
   const batchId = 'b-' + uid();
 
   if (bill.mode === 'deduct') {
@@ -2354,11 +2535,16 @@ function handleBillConfirm(e) {
       }
     });
     if (errors.length) {
+      if (window.SF) SF.finishIdempotent(idempKey, false);
       toast('❌ Cannot deduct: ' + errors[0], 'error');
       renderBillItems();
       return;
     }
-    if (!resolved.length) { toast('Nothing available to deduct (stock already 0)', 'error'); return; }
+    if (!resolved.length) {
+      if (window.SF) SF.finishIdempotent(idempKey, false);
+      toast('Nothing available to deduct (stock already 0)', 'error');
+      return;
+    }
 
     const txIds = [];
     let totalSaleAmt = 0;
@@ -2376,6 +2562,8 @@ function handleBillConfirm(e) {
       }
     });
     if (countSale) saveState();
+    if (window.SF) SF.finishIdempotent(idempKey, true);
+    bill.commitKey = '';
     closeBillModal();
     setPage('transactions');
     txIds.forEach(id => markJustAdded(id));
@@ -2401,6 +2589,8 @@ function handleBillConfirm(e) {
   });
   const newCount = valid.filter(it => !it.productMatch).length;
   const updCount = valid.length - newCount;
+  if (window.SF) SF.finishIdempotent(idempKey, true);
+  bill.commitKey = '';
   closeBillModal();
   setPage('transactions');
   txIds.forEach(id => markJustAdded(id));
@@ -2440,7 +2630,10 @@ function addStockEntry({ productId, name, sku, category, unitPrice, costPrice, b
   if (num(costPrice)) product.costPrice = num(costPrice);
   if (barcode) product.barcode = barcode;
   const txId = uid();
-  state.transactions.unshift({ id: txId, batchId: batchId || '', type: 'add', productId: product.id, productName: product.name, quantity: qty, serialNumbers: [], source: source || 'manual', note: note || '', date: new Date().toISOString() });
+  const prevTx = state.transactions[0] || null;
+  const txObj = { id: txId, batchId: batchId || '', type: 'add', productId: product.id, productName: product.name, quantity: qty, serialNumbers: [], source: source || 'manual', note: note || '', date: new Date().toISOString() };
+  state.transactions.unshift(txObj);
+  if (window.SF && SF.signTransaction) SF.signTransaction(txObj, prevTx).then(() => { try { localStorage.setItem(DB_KEY, JSON.stringify(state)); } catch (e) {} });
   saveState(); render();
   return { ok: true, product, isNew, txId };
 }
@@ -2457,8 +2650,10 @@ function deductStockEntry({ productId, quantity, serialNumbers, reason, source, 
     const s = state.serials.find(x => x.productId === productId && x.serialNumber === sn && x.status === 'in_stock');
     if (s) { s.status = 'sold'; marked.push(sn); }
   });
+  const prevTx = state.transactions[0] || null;
   const tx = { id: uid(), batchId: batchId || '', type: 'deduct', productId: product.id, productName: product.name, quantity: qty, serialNumbers: marked, source: source || 'manual', note: reason || '', date: new Date().toISOString() };
   state.transactions.unshift(tx);
+  if (window.SF && SF.signTransaction) SF.signTransaction(tx, prevTx).then(() => { try { localStorage.setItem(DB_KEY, JSON.stringify(state)); } catch (e) {} });
   saveState(); render();
   return { ok: true, txId: tx.id, product };
 }
@@ -2545,26 +2740,49 @@ function undoTransaction(txId) {
 }
 
 function renderTransactions() {
-  let html = `<div class="card table-wrap"><table class="data">`;
+  const total = state.transactions.length;
+  const totalPages = Math.max(1, Math.ceil(total / TX_PAGE_SIZE));
+  if (txPage > totalPages) txPage = totalPages;
+  if (txPage < 1) txPage = 1;
+  const startIdx = (txPage - 1) * TX_PAGE_SIZE;
+  const pageTx = state.transactions.slice(startIdx, startIdx + TX_PAGE_SIZE);
+
+  let html = `<div class="toolbar">
+    <div class="muted" style="font-size:13px">${total} recorded stock movement${total === 1 ? '' : 's'} · SHA-256 hash-chained audit trail</div>
+    <div class="toolbar-right">
+      <button class="btn btn-sm" data-action="verify-audit">Verify Audit Integrity</button>
+    </div>
+  </div>`;
+  html += `<div class="card table-card"><div class="table-wrap"><table class="data">`;
   html += `<thead><tr><th>Date</th><th>Type</th><th>Product</th><th>Quantity</th><th>Source</th><th>Note</th><th style="text-align:right">Undo</th></tr></thead><tbody>`;
-  if (state.transactions.length === 0) {
-    html += `<tr><td colspan="7"><div class="empty">No transactions yet.</div></td></tr>`;
+  if (pageTx.length === 0) {
+    html += `<tr><td colspan="7"><div class="empty">No transactions yet. Upload a bill or adjust stock to create entries.</div></td></tr>`;
   }
-  state.transactions.forEach(t => {
+  pageTx.forEach(t => {
     const isNew = justAddedIds.has(t.id);
     const badge = t.type === 'add' ? '<span class="badge badge-add">ADD</span>' : t.type === 'return' ? '<span class="badge badge-return">RETURN</span>' : '<span class="badge badge-deduct">DEDUCT</span>';
     const canUndo = !t.undone && (t.type === 'add' || t.type === 'deduct');
     html += `<tr class="${isNew ? 'tx-new' : ''}" style="${t.undone ? 'opacity:0.55' : ''}">
-      <td style="white-space:nowrap">${fmtDate(t.date)}</td>
+      <td style="white-space:nowrap" class="num">${fmtDate(t.date)}</td>
       <td>${badge}</td>
-      <td>${esc(t.productName)}</td>
-      <td><span class="strong">${t.quantity}</span></td>
+      <td><div class="strong">${esc(t.productName)}</div>${t.auditHash ? `<div class="mono muted" style="font-size:10.5px">#${esc(t.auditHash.slice(0, 10))}</div>` : ''}</td>
+      <td><span class="strong num">${t.quantity}</span></td>
       <td>${esc(t.source)}</td>
       <td>${esc(t.note || '—')}</td>
       <td style="text-align:right">${canUndo ? `<button class="btn btn-sm" data-action="tx-undo" data-id="${t.id}"><span class="ic">${IC.undo}</span> Undo</button>` : (t.undone ? '<span class="muted" style="font-size:12px">Undone</span>' : '—')}</td>
     </tr>`;
   });
   html += `</tbody></table></div>`;
+  if (total > TX_PAGE_SIZE) {
+    html += `<div class="pager-bar">
+      <span>Showing ${startIdx + 1}–${Math.min(startIdx + TX_PAGE_SIZE, total)} of ${total} transactions</span>
+      <div style="display:flex;gap:6px">
+        <button type="button" class="btn btn-sm" data-action="tx-page" data-page="${txPage - 1}" ${txPage <= 1 ? 'disabled' : ''}>Prev</button>
+        <button type="button" class="btn btn-sm" data-action="tx-page" data-page="${txPage + 1}" ${txPage >= totalPages ? 'disabled' : ''}>Next</button>
+      </div>
+    </div>`;
+  }
+  html += `</div>`;
   $('page').innerHTML = html;
   setTopbarActions('');
   return html;
@@ -2833,13 +3051,17 @@ function clearFmtTemplate() {
 async function onFmtTemplateChange(input) {
   const file = input && input.files && input.files[0];
   if (!file) return;
-  const maxBytes = 8 * 1024 * 1024;
-  if (file.size > maxBytes) { toast('File is too big (max 8 MB)', 'error'); input.value = ''; return; }
-  toast('Template load ho raha hai…', 'info');
+  if (window.SF && SF.validateUpload) {
+    const v = SF.validateUpload(file, 'template');
+    if (!v.ok) { toast(v.error, 'error'); input.value = ''; return; }
+  }
+  toast('Optimizing template image…', 'info');
   try {
     let dataURL;
     if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
       dataURL = await pdfPageToImage(file, 1.5);
+    } else if (window.SF && SF.compressImageToWebp) {
+      dataURL = await SF.compressImageToWebp(file, 1200);
     } else {
       const raw = await new Promise((resolve, reject) => {
         const r = new FileReader();
@@ -2851,9 +3073,9 @@ async function onFmtTemplateChange(input) {
     }
     fmtTemplateDraft = { dataURL, name: file.name };
     renderFmtTemplatePreview({ templateImage: dataURL, templateName: file.name });
-    toast('✅ Template ready — Save Format dabao', 'info');
+    toast('Template optimized (WebP) — click Save Format', 'success');
   } catch (err) {
-    toast('Template load nahi hua: ' + err.message, 'error');
+    toast('Could not load template: ' + err.message, 'error');
     input.value = '';
   }
 }
@@ -4020,21 +4242,23 @@ function handlePaymentSave(e) {
 /* ---------------- product modal ---------------- */
 function openProductModal(product) {
   editingProductId = product ? product.id : null;
-  document.getElementById('product-modal-title').textContent = product ? '✏️ Edit Product' : '✚ New Product';
-  document.getElementById('pm-name').value = product ? product.name : '';
-  document.getElementById('pm-sku').value = product ? product.sku : '';
-  document.getElementById('pm-category').value = product ? product.category : '';
-  document.getElementById('pm-price').value = product ? product.unitPrice : '';
-  document.getElementById('pm-cost').value = product ? (product.costPrice ?? '') : '';
+  const draft = (!product && window.SF) ? SF.loadDraft('product') : null;
+  document.getElementById('product-modal-title').textContent = product ? 'Edit Product' : 'New Product';
+  document.getElementById('pm-name').value = product ? product.name : (draft ? draft.name : '');
+  document.getElementById('pm-sku').value = product ? product.sku : (draft ? draft.sku : '');
+  document.getElementById('pm-category').value = product ? product.category : (draft ? draft.category : '');
+  document.getElementById('pm-price').value = product ? product.unitPrice : (draft ? draft.price : '');
+  document.getElementById('pm-cost').value = product ? (product.costPrice ?? '') : (draft ? draft.cost : '');
   document.getElementById('pm-barcode').value = product ? (product.barcode || '') : '';
-  document.getElementById('pm-threshold').value = product ? (product.lowStockThreshold ?? 5) : 5;
-  document.getElementById('pm-qty').value = product ? product.quantity : 0;
+  document.getElementById('pm-threshold').value = product ? (product.lowStockThreshold ?? getLowStockDefault()) : getLowStockDefault();
+  document.getElementById('pm-qty').value = product ? product.quantity : (draft && draft.qty !== '' ? draft.qty : 0);
   document.getElementById('pm-qty-wrap').classList.toggle('hidden', !!product);
   const setOptional = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
   setOptional('pm-part', product ? product.partNumber : '');
   setOptional('pm-brand', product ? product.brand : '');
   setOptional('pm-vehicle', product ? product.vehicleCompatibility : '');
   document.getElementById('modal-product').removeAttribute('hidden');
+  if (draft && draft.name) toast('Restored unsaved product draft', 'info');
   setTimeout(function () { document.getElementById('pm-name').focus(); }, 50);
 }
 
@@ -4204,8 +4428,26 @@ function handleAction(e) {
     case 'gate-verify': gateVerify(); return;
     case 'gate-skip': hideLoginGate(); toast('Running in Local Mode — data is saved on this device', 'info'); return;
     case 'stock-step': quickStepStock(el.dataset.id, parseInt(el.dataset.delta, 10) || 0); return;
-    case 'stock-status-pill': stockStatusFilter = el.dataset.status || 'all'; renderStock(); return;
-    case 'goto-low-stock': stockStatusFilter = 'low'; stockSort = 'qty_asc'; setPage('stock'); return;
+    case 'stock-status-pill': stockStatusFilter = el.dataset.status || 'all'; stockPage = 1; renderStock(); return;
+    case 'stock-page': stockPage = Math.max(1, parseInt(el.dataset.page, 10) || 1); renderStock(); return;
+    case 'tx-page': txPage = Math.max(1, parseInt(el.dataset.page, 10) || 1); renderTransactions(); return;
+    case 'bulk-add-qty': runBulkAction('add5'); return;
+    case 'bulk-set-cat': runBulkAction('category'); return;
+    case 'bulk-export-csv': runBulkAction('export'); return;
+    case 'bulk-delete': runBulkAction('delete'); return;
+    case 'bulk-clear': runBulkAction('clear'); return;
+    case 'verify-audit': verifyAuditIntegrityUi(); return;
+    case 'cmd-open': openCmdPalette(); return;
+    case 'cmd-run': { const idx = parseInt(el.dataset.idx, 10); if (!isNaN(idx)) runCmdItem(idx); return; }
+    case 'retry-render': render(); return;
+    case 'check-health': checkServerHealthUi(); return;
+    case 'snap-restore': restoreAutoBackupUi(el.dataset.id); return;
+    case 'clear-errors': if (window.SF) SF.clearErrorLog(); renderSettings(); toast('Error log cleared'); return;
+    case 'tour-open': openTour(); return;
+    case 'tour-next': nextTourStep(); return;
+    case 'tour-prev': prevTourStep(); return;
+    case 'tour-close': closeTour(); return;
+    case 'goto-low-stock': stockStatusFilter = 'low'; stockSort = 'qty_asc'; stockPage = 1; setPage('stock'); return;
     case 'toggle-theme': toggleTheme(); return;
     case 'stock-export-csv': exportStockCsv(); return;
     case 'stock-export-xlsx': exportStockExcel(); return;
@@ -4453,14 +4695,17 @@ function setCloudBadgeCls(mode) {
 
 async function doCloudPush(silent) {
   if (!(window.CloudSync && cloudSessionEmail)) return null;
+  if (window.SF && !SF.circuit.canRequest()) return null;
   const res = await CloudSync.pushState(state);
   if (res && !res.error) {
+    if (window.SF) SF.circuit.recordSuccess();
     cloudLastSync = res.updatedAt;
     try { localStorage.setItem('stockflow_cloud_lastpush', res.updatedAt); } catch (err) {}
-    if (!silent) toast('☁️ Saved to your account');
+    if (!silent) toast('Saved to your cloud account');
     setCloudBadgeCls('ok');
   } else if (res && res.error) {
-    if (!silent) toast('Cloud save failed: ' + res.error, 'error');
+    if (window.SF) SF.circuit.recordFailure();
+    if (!silent) toast('Cloud sync paused — retrying automatically later', 'error');
     setCloudBadgeCls('error');
   }
   return res;
@@ -4468,8 +4713,10 @@ async function doCloudPush(silent) {
 
 async function doCloudPull(silent) {
   if (!(window.CloudSync && cloudSessionEmail)) return null;
+  if (window.SF && !SF.circuit.canRequest()) return null;
   const res = await CloudSync.pullLatest();
   if (res && res.data) {
+    if (window.SF) SF.circuit.recordSuccess();
     try {
       const localRaw = localStorage.getItem(DB_KEY);
       if (localRaw) localStorage.setItem(DB_KEY + '_backup_lastcloud', localRaw);
@@ -4478,12 +4725,13 @@ async function doCloudPull(silent) {
     loadState();
     render();
     cloudLastSync = res.updatedAt || new Date().toISOString();
-    if (!silent) toast('☁️ Loaded latest from your account');
+    if (!silent) toast('Loaded latest from your cloud account');
     setCloudBadgeCls('ok');
   } else if (res && res.empty && !silent) {
     toast('Your account has no saved data yet');
   } else if (res && res.error) {
-    if (!silent) toast('Cloud pull failed: ' + res.error, 'error');
+    if (window.SF) SF.circuit.recordFailure();
+    if (!silent) toast('Cloud sync temporarily unavailable', 'error');
     setCloudBadgeCls('error');
   }
   return res;
@@ -4503,35 +4751,106 @@ function onCloudUpdate(ts, data) {
   toast('☁️ Updated from another device');
 }
 
-/* ---------------- settings, AI Vision OCR & backups ---------------- */
+/* ---------------- settings, locales, flags, diagnostics & backups ---------------- */
+function onLocalePresetChange(sel) {
+  const loc = (window.SF ? SF.LOCALES : []).find(l => l.id === sel.value);
+  const curEl = document.getElementById('set-currency');
+  if (loc && curEl) curEl.value = loc.currency;
+}
+
+function toggleFeatureFlag(key, checked) {
+  if (!window.SF) return;
+  SF.setFlag(key, checked);
+  applyCompactFlag();
+  toast('Feature preference updated', 'success');
+}
+
+async function verifyAuditIntegrityUi() {
+  if (!window.SF || !SF.verifyAuditChain) return;
+  const res = await SF.verifyAuditChain(state.transactions);
+  toast(res.message, res.ok ? 'success' : 'error');
+  const box = document.getElementById('diag-audit-status');
+  if (box) box.textContent = res.ok ? `Verified (${res.checked})` : 'Mismatch!';
+}
+
+async function checkServerHealthUi() {
+  const box = document.getElementById('diag-server-status');
+  if (box) box.textContent = 'Checking…';
+  try {
+    const t0 = Date.now();
+    const r = await fetch('/api/health', { cache: 'no-store' });
+    const ms = Date.now() - t0;
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    if (box) box.textContent = `OK (${ms}ms)`;
+    toast(`Server health OK · region ${j.region || 'edge'} · ${ms}ms`, 'success');
+  } catch (e) {
+    if (box) box.textContent = 'Static / Offline';
+    toast('Running in offline / static host mode', 'info');
+  }
+}
+
+function restoreAutoBackupUi(snapId) {
+  if (!window.SF) return;
+  const snap = SF.listAutoBackups().find(s => s.id === snapId);
+  if (!snap || !snap.data) return;
+  confirmDialog(`Restore automatic snapshot from ${snap.day} (${snap.productCount} products)?`, function () {
+    localStorage.setItem(DB_KEY, snap.data);
+    loadState();
+    render();
+    toast(`Rolled back to snapshot from ${snap.day}`, 'success');
+  });
+}
+
 function renderSettings() {
   const ai = loadAiConfig();
   const cur = getCurrency();
+  const loc = getLocale();
   const lowDef = getLowStockDefault();
-  const html = `<form id="settings-form" class="card" style="max-width:680px">
-    <h3>General Preferences</h3>
+  const locales = window.SF ? SF.LOCALES : [{ id: 'en-IN', label: 'India (₹ · INR)', currency: '₹' }];
+  const flags = window.SF ? SF.getFlags() : { auditHashing: true, autoBackup: true, onboardingTour: true, compactTables: false, keyboardShortcuts: true };
+  const usage = window.SF ? SF.getStorageUsage() : { kb: 0, pct: 0 };
+  const p95Render = window.SF ? SF.getP95('render') : 0;
+  const p95Ocr = window.SF ? SF.getP95('ocr') : 0;
+  const cb = window.SF ? SF.circuit.status() : { open: false };
+  const snaps = window.SF ? SF.listAutoBackups() : [];
+  const errs = window.SF ? SF.getErrorLog() : [];
+
+  const html = `<form id="settings-form" class="card" style="max-width:740px">
+    <h3>Regional &amp; General Preferences</h3>
     <div class="form-grid">
       <div class="field">
+        <label>Country / Number &amp; Date Format</label>
+        <select id="set-locale" onchange="onLocalePresetChange(this)">
+          ${locales.map(l => `<option value="${l.id}" ${l.id === loc ? 'selected' : ''}>${esc(l.label)}</option>`).join('')}
+        </select>
+        <p class="hint">Formats currency grouping &amp; dates automatically by country</p>
+      </div>
+      <div class="field">
         <label>Currency Symbol</label>
-        <input id="set-currency" type="text" maxlength="5" value="${esc(cur)}" placeholder="₹, $, €, £">
-        <p class="hint">Used across stock prices, invoices &amp; reports</p>
+        <input id="set-currency" type="text" maxlength="6" value="${esc(cur)}" placeholder="₹, $, €, £">
+        <p class="hint">Override currency prefix anytime</p>
       </div>
       <div class="field">
         <label>Default Low-Stock Alert Threshold</label>
         <input id="set-low-default" type="number" min="0" step="1" value="${lowDef}">
         <p class="hint">Applied to newly created products</p>
       </div>
+      <div class="field" style="justify-content:flex-end">
+        <button type="button" class="btn" data-action="tour-open">Replay Onboarding Tour</button>
+      </div>
     </div>
 
-    <h3 style="margin-top:18px">Bill Recognition &amp; AI Vision OCR (Optional)</h3>
-    <p class="hint" style="margin:-6px 0 12px">Built-in offline OCR (Tesseract.js + 2D table parser) works free out of the box for printed bills, receipts, PDFs &amp; Excel. Optionally add a Gemini or OpenAI API key below for near-100% accuracy on handwritten or faded bills (key stays privately in this browser only).</p>
+    <h3 style="margin-top:18px">Bill Recognition &amp; AI Vision OCR</h3>
+    <p class="hint" style="margin:-6px 0 12px">Built-in offline OCR (Tesseract.js + 2D table parser) works free out of the box. Choose <strong>Server AI Vision</strong> if you configured <code>GEMINI_API_KEY</code> or <code>OPENAI_API_KEY</code> in Vercel Environment Variables (keeps keys securely on the server), or paste a personal key below.</p>
     <div class="form-grid">
       <div class="field">
         <label>OCR Engine</label>
         <select id="set-ai-provider">
-          <option value="none" ${ai.provider === 'none' ? 'selected' : ''}>Built-in Local OCR (Free, No Key)</option>
-          <option value="gemini" ${ai.provider === 'gemini' ? 'selected' : ''}>Google Gemini Vision + Local Fallback</option>
-          <option value="openai" ${ai.provider === 'openai' ? 'selected' : ''}>OpenAI Vision + Local Fallback</option>
+          <option value="none" ${ai.provider === 'none' ? 'selected' : ''}>Built-in Local OCR (Free, Offline)</option>
+          <option value="server" ${ai.provider === 'server' ? 'selected' : ''}>Server AI Vision Proxy (/api/vision — Keys on Server)</option>
+          <option value="gemini" ${ai.provider === 'gemini' ? 'selected' : ''}>Google Gemini Vision (Browser Key + Local Fallback)</option>
+          <option value="openai" ${ai.provider === 'openai' ? 'selected' : ''}>OpenAI Vision (Browser Key + Local Fallback)</option>
         </select>
       </div>
       <div class="field">
@@ -4539,21 +4858,58 @@ function renderSettings() {
         <input id="set-ai-model" type="text" value="${esc(ai.model)}" placeholder="gemini-2.5-flash or gpt-4o-mini">
       </div>
       <div class="field span-2">
-        <label>API Key (stored locally on this device only)</label>
-        <input id="set-ai-key" type="password" value="${esc(ai.apiKey)}" placeholder="Paste API key if using Gemini or OpenAI Vision">
+        <label>Browser API Key (optional — leave blank when using Server Proxy or Offline OCR)</label>
+        <input id="set-ai-key" type="password" value="${esc(ai.apiKey)}" placeholder="Stored privately in this browser only">
       </div>
     </div>
     <button type="submit" class="btn btn-primary">Save Settings</button>
   </form>
 
-  <div class="card" style="max-width:680px;margin-top:14px">
-    <h3>Backup &amp; Restore</h3>
-    <p class="hint" style="margin:-6px 0 12px">Download a full JSON backup of all products, bills, khata &amp; transactions, or restore from a saved backup file anytime.</p>
-    <div class="row-actions">
+  <div class="card" style="max-width:740px;margin-top:14px">
+    <h3>Feature Flags</h3>
+    <div class="flag-row">
+      <div><div class="strong">Tamper-Evident SHA-256 Audit Chain</div><div class="hint">Cryptographically chains every new stock movement</div></div>
+      <input type="checkbox" ${flags.auditHashing ? 'checked' : ''} onchange="toggleFeatureFlag('auditHashing', this.checked)">
+    </div>
+    <div class="flag-row">
+      <div><div class="strong">Automated Daily Snapshots</div><div class="hint">Keeps rolling local restore points for 1-click rollback</div></div>
+      <input type="checkbox" ${flags.autoBackup ? 'checked' : ''} onchange="toggleFeatureFlag('autoBackup', this.checked)">
+    </div>
+    <div class="flag-row">
+      <div><div class="strong">Compact Table Density</div><div class="hint">Show more inventory &amp; transaction rows per screen</div></div>
+      <input type="checkbox" ${flags.compactTables ? 'checked' : ''} onchange="toggleFeatureFlag('compactTables', this.checked)">
+    </div>
+    <div class="flag-row">
+      <div><div class="strong">Keyboard Shortcuts (Ctrl+K, /, Esc)</div><div class="hint">Instant command palette and quick search focus</div></div>
+      <input type="checkbox" ${flags.keyboardShortcuts ? 'checked' : ''} onchange="toggleFeatureFlag('keyboardShortcuts', this.checked)">
+    </div>
+  </div>
+
+  <div class="card" style="max-width:740px;margin-top:14px">
+    <h3><span>System Health &amp; Diagnostics</span><div style="display:flex;gap:6px"><button type="button" class="btn btn-sm" data-action="check-health">Ping /api/health</button><button type="button" class="btn btn-sm" data-action="verify-audit">Verify Audit Chain</button></div></h3>
+    <div class="diag-grid">
+      <div class="diag-box"><div class="diag-label">Render p95</div><div class="diag-val">${p95Render} ms</div></div>
+      <div class="diag-box"><div class="diag-label">Bill OCR p95</div><div class="diag-val">${p95Ocr ? (p95Ocr + ' ms') : '—'}</div></div>
+      <div class="diag-box"><div class="diag-label">Local Storage</div><div class="diag-val">${usage.kb} KB (${usage.pct}%)</div></div>
+      <div class="diag-box"><div class="diag-label">Audit Chain</div><div class="diag-val" id="diag-audit-status">Ready</div></div>
+      <div class="diag-box"><div class="diag-label">Edge API</div><div class="diag-val" id="diag-server-status">—</div></div>
+      <div class="diag-box"><div class="diag-label">Sync Circuit</div><div class="diag-val">${cb.open ? ('Paused ' + cb.retryInSec + 's') : 'Healthy'}</div></div>
+    </div>
+    ${errs.length ? `<details style="margin-top:8px"><summary class="muted" style="font-size:12px;cursor:pointer">Captured client error log (${errs.length})</summary><pre class="ocr-text" style="margin-top:6px">${esc(JSON.stringify(errs.slice(0, 8), null, 2))}</pre><button type="button" class="btn btn-sm" style="margin-top:6px" data-action="clear-errors">Clear Error Log</button></details>` : '<div class="hint">0 uncaught client errors logged.</div>'}
+  </div>
+
+  <div class="card" style="max-width:740px;margin-top:14px">
+    <h3>Backups &amp; Automated Rollback</h3>
+    <p class="hint" style="margin:-6px 0 12px">Download a full JSON backup anytime, or roll back to an automatic daily snapshot in one click.</p>
+    <div class="row-actions" style="margin-bottom:${snaps.length ? '12px' : '0'}">
       <button type="button" class="btn btn-primary" data-action="backup-export"><span class="ic">${IC.download}</span> Download Backup (.json)</button>
       <button type="button" class="btn" data-action="backup-import">Restore Backup (.json)</button>
       <input type="file" id="backup-import-file" accept=".json,application/json" style="display:none" onchange="importFullBackup(this)">
     </div>
+    ${snaps.map(s => `<div class="list-row">
+      <div class="grow"><div class="strong">Snapshot · ${esc(s.day)}</div><div class="muted" style="font-size:12px">${s.productCount} products · ${s.txCount} transactions</div></div>
+      <button type="button" class="btn btn-sm" data-action="snap-restore" data-id="${s.id}">Rollback</button>
+    </div>`).join('')}
   </div>`;
   $('page').innerHTML = html;
   setTopbarActions('');
@@ -4562,9 +4918,10 @@ function renderSettings() {
 
 function handleSettingsSave(e) {
   e.preventDefault();
+  const loc = (document.getElementById('set-locale') || {}).value || 'en-IN';
   const cur = (document.getElementById('set-currency').value || '₹').trim() || '₹';
   const lowDef = Math.max(0, Math.round(num(document.getElementById('set-low-default').value)));
-  state.settings = Object.assign({}, state.settings || {}, { currency: cur, lowStockDefault: lowDef });
+  state.settings = Object.assign({}, state.settings || {}, { locale: loc, currency: cur, lowStockDefault: lowDef });
   saveAiConfig({
     provider: document.getElementById('set-ai-provider').value || 'none',
     model: document.getElementById('set-ai-model').value.trim(),
@@ -4572,19 +4929,23 @@ function handleSettingsSave(e) {
   });
   saveState();
   render();
-  toast('✅ Settings saved', 'success');
+  toast('Settings saved', 'success');
 }
 
 function exportFullBackup() {
   const payload = JSON.stringify(state, null, 2);
   downloadBlob(payload, 'stockflow_backup_' + new Date().toISOString().slice(0, 10) + '.json', 'application/json');
-  toast('✅ Full backup downloaded', 'success');
+  toast('Full backup downloaded', 'success');
 }
 
 async function importFullBackup(input) {
   const f = input.files && input.files[0];
   input.value = '';
   if (!f) return;
+  if (window.SF && SF.validateUpload) {
+    const v = SF.validateUpload(f, 'backup');
+    if (!v.ok) { toast(v.error, 'error'); return; }
+  }
   try {
     const data = JSON.parse(await f.text());
     if (!data || !Array.isArray(data.products)) throw new Error('Invalid StockFlow backup file');
@@ -4592,11 +4953,121 @@ async function importFullBackup(input) {
       localStorage.setItem(DB_KEY, JSON.stringify(data));
       loadState();
       render();
-      toast('✅ Backup restored (' + state.products.length + ' products)', 'success');
+      toast('Backup restored (' + state.products.length + ' products)', 'success');
     });
   } catch (err) {
-    toast('❌ Restore failed: ' + (err.message || 'bad JSON'), 'error');
+    toast('Restore failed: ' + (err.message || 'bad JSON'), 'error');
   }
+}
+
+/* ---------------- Ctrl+K Command Palette ---------------- */
+function buildCommandItems(query) {
+  const q = (query || '').toLowerCase().trim();
+  const base = [
+    { label: 'Go to Overview', sub: 'Dashboard & stock health', run: () => setPage('dashboard') },
+    { label: 'Go to Inventory', sub: 'Sorted by quantity & serial', run: () => setPage('stock') },
+    { label: 'Scan Purchase Bill (Add Stock)', sub: 'Upload image, PDF, CSV or Excel', run: () => { addTab = 'bill'; setPage('add'); } },
+    { label: 'Scan Sales Bill (Deduct Stock)', sub: 'Upload sales/dispatch bill', run: () => { deductTab = 'bill'; setPage('deduct'); } },
+    { label: 'New Product', sub: 'Add item to inventory manually', run: () => openProductModal(null) },
+    { label: 'New GST Invoice', sub: 'Create bill & auto-deduct stock', run: () => openInvoiceModal(null, 'gst') },
+    { label: 'New Purchase Entry', sub: 'Record supplier purchase', run: () => openPurchaseModal() },
+    { label: 'Transactions & Audit Log', sub: 'History, Undo & SHA-256 verification', run: () => setPage('transactions') },
+    { label: 'Settings, Locales & AI OCR', sub: 'Currency, flags, backups & health', run: () => setPage('settings') },
+    { label: 'Toggle Dark / Light Appearance', sub: 'Switch color theme', run: () => toggleTheme() },
+    { label: 'Export Inventory (CSV)', sub: 'Download full stock report', run: () => exportStockCsv() },
+    { label: 'Verify Audit Log Integrity', sub: 'Check SHA-256 hash chain', run: () => verifyAuditIntegrityUi() },
+    { label: 'Start Onboarding Tour', sub: 'Quick 4-step walkthrough', run: () => openTour() },
+  ];
+  const prodHits = state.products
+    .filter(p => !q || (p.name || '').toLowerCase().includes(q) || (p.sku || '').toLowerCase().includes(q))
+    .slice(0, q ? 8 : 3)
+    .map(p => ({
+      label: p.name,
+      sub: `${p.sku || 'No SKU'} · ${p.quantity || 0} in stock · ${fmtMoney(p.unitPrice)}`,
+      run: () => { stockQuery = p.name; setPage('stock'); },
+    }));
+  const filteredBase = q ? base.filter(it => it.label.toLowerCase().includes(q) || it.sub.toLowerCase().includes(q)) : base;
+  return filteredBase.concat(prodHits).slice(0, 14);
+}
+
+function openCmdPalette() {
+  const modal = document.getElementById('modal-cmd');
+  const inp = document.getElementById('cmd-input');
+  if (!modal || !inp) return;
+  modal.removeAttribute('hidden');
+  inp.value = '';
+  cmdSelectedIdx = 0;
+  renderCmdList('');
+  setTimeout(() => inp.focus(), 10);
+}
+
+function closeCmdPalette() {
+  const modal = document.getElementById('modal-cmd');
+  if (modal) modal.setAttribute('hidden', '');
+}
+
+function renderCmdList(query) {
+  const listEl = document.getElementById('cmd-list');
+  if (!listEl) return;
+  cmdItemsCache = buildCommandItems(query);
+  if (cmdSelectedIdx >= cmdItemsCache.length) cmdSelectedIdx = 0;
+  if (!cmdItemsCache.length) {
+    listEl.innerHTML = '<div class="empty" style="padding:20px">No matching commands or products.</div>';
+    return;
+  }
+  listEl.innerHTML = cmdItemsCache.map((it, i) => `
+    <button type="button" class="cmd-item ${i === cmdSelectedIdx ? 'selected' : ''}" data-action="cmd-run" data-idx="${i}">
+      <span><strong>${esc(it.label)}</strong></span>
+      <span class="cmd-item-sub">${esc(it.sub)}</span>
+    </button>
+  `).join('');
+}
+
+function runCmdItem(idx) {
+  const item = cmdItemsCache[idx];
+  closeCmdPalette();
+  if (item && typeof item.run === 'function') item.run();
+}
+
+/* ---------------- Interactive Onboarding Tour ---------------- */
+const TOUR_STEPS = [
+  { title: '1. Organize Stock by Quantity', body: 'Open Inventory anytime to sort products from lowest to highest quantity, filter Low/Out-of-Stock items, adjust stock inline with − / +, or select multiple rows for Bulk Actions.' },
+  { title: '2. Scan Any Bill to Add or Deduct', body: 'Upload any bill photo, thermal receipt, PDF, CSV, or Excel sheet in Add Stock (Bill In) or Deduct Stock (Bill Out). StockFlow extracts items, matches existing SKUs, and previews Before → After quantities before you confirm.' },
+  { title: '3. Tamper-Evident History & 1-Click Undo', body: 'Every bill upload and manual adjustment is hash-chained in Transactions. Made a mistake? Tap Undo on any entry to revert an entire bill cleanly.' },
+  { title: '4. Fast Shortcuts & Settings', body: 'Press Ctrl+K (or ⌘K) anywhere to jump to any page or product. Visit Settings to switch country/currency format, enable optional AI Vision OCR, or roll back to daily auto-backups.' },
+];
+
+function openTour() {
+  tourStep = 0;
+  renderTourStep();
+  const m = document.getElementById('modal-tour');
+  if (m) m.removeAttribute('hidden');
+}
+function renderTourStep() {
+  const s = TOUR_STEPS[tourStep] || TOUR_STEPS[0];
+  const t = document.getElementById('tour-title');
+  const b = document.getElementById('tour-body');
+  const d = document.getElementById('tour-dots');
+  const prev = document.getElementById('tour-prev');
+  const next = document.getElementById('tour-next');
+  if (t) t.textContent = s.title;
+  if (b) b.textContent = s.body;
+  if (d) d.innerHTML = TOUR_STEPS.map((_, i) => `<span class="tour-dot ${i === tourStep ? 'active' : ''}"></span>`).join('');
+  if (prev) prev.disabled = tourStep === 0;
+  if (next) next.textContent = tourStep >= TOUR_STEPS.length - 1 ? 'Done' : 'Next';
+}
+function nextTourStep() {
+  if (tourStep >= TOUR_STEPS.length - 1) { closeTour(); return; }
+  tourStep += 1;
+  renderTourStep();
+}
+function prevTourStep() {
+  if (tourStep > 0) { tourStep -= 1; renderTourStep(); }
+}
+function closeTour() {
+  const m = document.getElementById('modal-tour');
+  if (m) m.setAttribute('hidden', '');
+  if (window.SF) SF.setTourDone(true);
 }
 
 /* ---------------- login gate ---------------- */
@@ -4657,7 +5128,7 @@ async function gateEmailSubmit(e) {
   if (!email || email.indexOf('@') < 1) { status.textContent = 'Enter a valid email'; return; }
   status.textContent = 'Sending code…';
   const res = await CloudSync.sendLoginCode(email);
-  if (res && res.error) { status.textContent = '❌ ' + res.error; return; }
+  if (res && res.error) { status.textContent = 'Unable to sign in. Check your email or try again later.'; return; }
   cloudAuthEmail = email;
   cloudSessionEmail = null;
   status.innerHTML = '📧 A 6-digit code was sent to <strong>' + esc(email) + '</strong> (also check spam). Enter it below:<br>' +
@@ -4672,7 +5143,7 @@ async function gateVerify() {
   if (!token) { status.textContent = 'Enter the code from your email'; return; }
   status.textContent = 'Verifying…';
   const res = await CloudSync.verifyLoginCode(cloudAuthEmail || (document.getElementById('gate-email') || {}).value || '', token);
-  if (res && res.error) { status.textContent = '❌ ' + res.error; return; }
+  if (res && res.error) { status.textContent = 'Unable to sign in. Check your email or try again later.'; return; }
   await afterCloudLogin(false);
   setPage('dashboard');
 }
@@ -4860,16 +5331,67 @@ let stockQuery = '';
 // Restore saved appearance theme
 try { applyTheme(localStorage.getItem('stockflow_theme') || 'light'); } catch (e) {}
 
-// Global keyboard shortcuts: '/' focuses search, 'Escape' closes modals/sheets
+// Global keyboard shortcuts: Ctrl+K Command Palette, '/' search, 'Escape' close modals
 document.addEventListener('keydown', function (e) {
+  const shortcutsOn = !window.SF || SF.getFlags().keyboardShortcuts;
+  const cmdModal = document.getElementById('modal-cmd');
+  const cmdOpen = cmdModal && !cmdModal.hasAttribute('hidden');
+
+  if (shortcutsOn && (e.ctrlKey || e.metaKey) && String(e.key || '').toLowerCase() === 'k') {
+    e.preventDefault();
+    if (cmdOpen) closeCmdPalette();
+    else openCmdPalette();
+    return;
+  }
+  if (cmdOpen) {
+    if (e.key === 'Escape') { closeCmdPalette(); return; }
+    if (e.key === 'ArrowDown') { e.preventDefault(); cmdSelectedIdx = (cmdSelectedIdx + 1) % Math.max(cmdItemsCache.length, 1); renderCmdList((document.getElementById('cmd-input') || {}).value || ''); return; }
+    if (e.key === 'ArrowUp') { e.preventDefault(); cmdSelectedIdx = (cmdSelectedIdx - 1 + Math.max(cmdItemsCache.length, 1)) % Math.max(cmdItemsCache.length, 1); renderCmdList((document.getElementById('cmd-input') || {}).value || ''); return; }
+    if (e.key === 'Enter') { e.preventDefault(); runCmdItem(cmdSelectedIdx); return; }
+    return;
+  }
   if (e.key === 'Escape') {
     closeQuickSheet(); closeBillModal(); closeProductModal(); closeInvoiceModal();
-    closePurchaseModal(); closePartyModal(); closeReturnModal(); closeBillFormatModal();
-  } else if (e.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes((document.activeElement || {}).tagName)) {
+    closePurchaseModal(); closePartyModal(); closeReturnModal(); closeBillFormatModal(); closeTour();
+  } else if (shortcutsOn && e.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes((document.activeElement || {}).tagName)) {
     const s = document.getElementById('stock-search');
     if (s) { e.preventDefault(); s.focus(); }
   }
 });
 
-setPage('dashboard');
+// Wire Command Palette search input & backdrop close
+(function () {
+  const ci = document.getElementById('cmd-input');
+  if (ci) ci.addEventListener('input', function () { cmdSelectedIdx = 0; renderCmdList(ci.value); });
+  const cm = document.getElementById('modal-cmd');
+  if (cm) cm.addEventListener('click', function (e) { if (e.target === cm) closeCmdPalette(); });
+  // Autosave Product Modal drafts on input
+  const pf = document.getElementById('product-form');
+  if (pf && window.SF) {
+    const saveProdDraft = SF.debounce(function () {
+      if (editingProductId) return; // only autosave new-product drafts
+      SF.saveDraft('product', {
+        name: (document.getElementById('pm-name') || {}).value || '',
+        sku: (document.getElementById('pm-sku') || {}).value || '',
+        category: (document.getElementById('pm-category') || {}).value || '',
+        price: (document.getElementById('pm-price') || {}).value || '',
+        cost: (document.getElementById('pm-cost') || {}).value || '',
+        qty: (document.getElementById('pm-qty') || {}).value || '',
+      });
+    }, 300);
+    pf.addEventListener('input', saveProdDraft);
+    pf.addEventListener('submit', function () { SF.clearDraft('product'); });
+  }
+})();
+
+// Deep-link hash routing (#dashboard, #stock, #add, #deduct, #billing, #transactions, #settings, ...)
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('hashchange', function () {
+    const h = String(window.location.hash || '').replace(/^#/, '');
+    if (h && PAGE_TITLES[h] && h !== currentPage) setPage(h, true);
+  });
+}
+
+const _initialHash = (typeof window !== 'undefined' && window.location && window.location.hash) ? window.location.hash.replace(/^#/, '') : '';
+setPage(PAGE_TITLES[_initialHash] ? _initialHash : 'dashboard', true);
 bootApp();

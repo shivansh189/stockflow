@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=43">
+  <link rel="stylesheet" href="styles.css?v=44">
 </head>
 <body>
   <div class="app-shell">
@@ -107,6 +107,11 @@
           <p class="page-sub" id="page-sub">Inventory &amp; billing at a glance</p>
         </div>
         <div class="topbar-right">
+          <button type="button" class="cmd-trigger" data-action="cmd-open" title="Open Command Palette (Ctrl+K)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <span>Quick search...</span>
+            <kbd>Ctrl K</kbd>
+          </button>
           <button type="button" class="btn btn-sm mobile-theme-btn" data-action="toggle-theme" aria-label="Toggle theme">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
           </button>
@@ -167,7 +172,7 @@
         <p class="muted progress-text" id="modal-bill-progress-text">0%</p>
       </div>
       <div id="bill-preview-wrap" class="bill-preview-wrap hidden">
-        <img id="bill-preview-img" alt="Uploaded bill preview">
+        <img id="bill-preview-img" alt="Uploaded bill preview" loading="lazy" decoding="async" width="290" height="190">
       </div>
       <div class="toolbar" style="margin-bottom:8px">
         <div class="muted" style="font-size:13px" id="bill-summary">No items yet</div>
@@ -561,6 +566,42 @@
     </div>
   </div>
 
+  <!-- Command Palette (Ctrl+K / Cmd+K) -->
+  <div class="modal-overlay" id="modal-cmd" hidden>
+    <div class="cmd-modal" role="dialog" aria-label="Command palette">
+      <div class="cmd-input-wrap">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="cmd-input" type="text" placeholder="Type a command, page, or product name..." autocomplete="off">
+        <kbd>Esc</kbd>
+      </div>
+      <div id="cmd-list" class="cmd-list" role="listbox"></div>
+      <div class="cmd-foot">
+        <span><kbd>↑</kbd> <kbd>↓</kbd> Navigate</span>
+        <span><kbd>Enter</kbd> Select</span>
+        <span><kbd>Esc</kbd> Close</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Interactive Onboarding Tour Modal -->
+  <div class="modal-overlay" id="modal-tour" hidden>
+    <div class="modal" style="width:min(460px,94vw)">
+      <div class="modal-header">
+        <h2 id="tour-title">Welcome to StockFlow</h2>
+        <button class="modal-close" data-action="tour-close" aria-label="Skip tour">✕</button>
+      </div>
+      <p id="tour-body" style="margin:0 0 14px;color:var(--text-secondary);line-height:1.55"></p>
+      <div class="tour-dots" id="tour-dots"></div>
+      <div class="modal-actions" style="justify-content:space-between">
+        <button type="button" class="btn btn-sm" data-action="tour-close">Skip tour</button>
+        <div style="display:flex;gap:8px">
+          <button type="button" class="btn btn-sm" id="tour-prev" data-action="tour-prev">Back</button>
+          <button type="button" class="btn btn-sm btn-primary" id="tour-next" data-action="tour-next">Next</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="print-area" class="print-area hidden"></div>
 
   <div id="toast-container"></div>
@@ -569,7 +610,8 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="config.js?v=2"></script>
   <script src="cloud.js?v=4"></script>
-  <script src="app.js?v=43"></script>
+  <script src="core.js?v=44"></script>
+  <script src="app.js?v=44"></script>
   <script>
     try {
       if ('serviceWorker' in navigator && location.protocol !== 'file:') {
