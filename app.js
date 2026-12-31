@@ -56,6 +56,16 @@ function saveAiConfig(cfg) {
 
 /* ---------------- utils ---------------- */
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+function generateUniqueSku(name) {
+  const words = String(name || '').toUpperCase().replace(/[^A-Z0-9 ]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+  const prefix = (words.length >= 2 ? (words[0].slice(0, 2) + words[1].slice(0, 2)) : (words[0] || 'ITEM').slice(0, 4)).slice(0, 4) || 'ITEM';
+  const taken = new Set(state.products.map(p => String(p.sku || '').toUpperCase()));
+  for (let n = 1; n < 10000; n++) {
+    const cand = prefix + '-' + String(n).padStart(3, '0');
+    if (!taken.has(cand)) return cand;
+  }
+  return 'SKU-' + uid().slice(-6).toUpperCase();
+}
 const $ = (id) => document.getElementById(id);
 function num(v) { const n = parseFloat(v); return isFinite(n) ? n : 0; }
 function esc(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -1306,7 +1316,7 @@ function mapSheetRows(rows) {
    Reads rows of positioned words like a human looks at a bill:
    names on the left, qty in the middle, amount on the right. */
 
-const BILL_SKIP_RE = /\b(gst\s*invoice|tax\s*invoice|invoice|bill\s*no|date|gstin|phone|mobile|tel|address|thank|subtotal|sub\s*total|cgst|sgst|igst|grand\s*total|total|round\s*off|amount\s*in\s*words|declared|assertion|novelty|hereby|subject|cashier|salesman|customer|bill\s*to|ship\s*to|delivery\s*note|order\s*no|p\.?o\.?\s*no|hsn|sac|discount|refund|paid|balance|due|credit|debit|previous\s*balance|carried|page|scanned|original|supervisor|manager|proprietor|verified|checked|goods\s*once|terms|description|taxable|freight|round|rupees?|in\s*words|e\.?&\.?o\.?e|transport|vehicle|eway|payable|tender|cash|upi|neft|imps|cheque|online|email|www|pan\s*no|state\s*code|courier|lorry|challan|dispatch|despatch|weigh|signature|authori[sz]ed|signatory|sales\s*tax|\bvat\b|\bcess\b|\btax\b)\b/i;
+const BILL_SKIP_RE = /\b(gst\s*invoice|tax\s*invoice|invoice|bill\s*no|date|gstin|phone|mobile|tel|address|thank|subtotal|sub\s*total|cgst|sgst|igst|utgst|gst|grand\s*total|total|round\s*off|amount\s*in\s*words|declared|assertion|novelty|hereby|subject|cashier|salesman|customer|bill\s*to|ship\s*to|delivery\s*note|delivery\s*charge|shipping|packing|service\s*charge|order\s*no|p\.?o\.?\s*no|hsn|sac|discount|refund|paid|balance|due|credit|debit|previous\s*balance|carried|page|scanned|original|supervisor|manager|proprietor|verified|checked|goods\s*once|terms|description|taxable|freight|round|rupees?|in\s*words|e\.?&\.?o\.?e|transport|vehicle|eway|payable|tender|cash|upi|neft|imps|cheque|online|email|www|pan\s*no|state\s*code|courier|lorry|challan|dispatch|despatch|weigh|signature|authori[sz]ed|signatory|sales\s*tax|\bvat\b|\bcess\b|\btax\b)\b/i;
 const BILL_UNIT_WORDS = /^(nos?|no\.?|pcs|pieces?|units?|boxes?|packs?|quantities|ltrs?|litres?|liters?|ml|kgs?|gms?|grams?|metres?|meters?|dozen|rolls?|pkts?|bundles?|coil)$/i;
 const BILL_CURR_WORDS = /^(rs\.?|inr|₹|\$)$/i;
 const BILL_MRP_TOKEN_RE = /^(m\.?r\.?p\.?)[:.=]?$/i;
@@ -2256,7 +2266,7 @@ function addStockEntry({ productId, name, sku, category, unitPrice, costPrice, b
   }
   if (!product) {
     product = {
-      id: 'p-' + uid(), name: name || 'Unnamed Product', sku: sku || ('SKU-' + uid().slice(0, 6)).toUpperCase(),
+      id: 'p-' + uid(), name: name || 'Unnamed Product', sku: (sku && sku.trim()) ? sku.trim() : generateUniqueSku(name),
       category: category || '', unitPrice: num(unitPrice), quantity: 0, lowStockThreshold: getLowStockDefault(),
       costPrice: num(costPrice) || 0, barcode: barcode || '',
       partNumber: partNumber || '', brand: brand || '', vehicleCompatibility: vehicleCompatibility || '',

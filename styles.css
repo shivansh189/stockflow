@@ -224,10 +224,21 @@ table.kv td:first-child { color: var(--muted); width: 110px; }
   background: #f8fafc;
 }
 .invoice-line-row { grid-template-columns: minmax(150px, 2fr) 64px 100px 78px 90px 86px 30px; }
-.bill-line-row { grid-template-columns: minmax(150px, 2fr) minmax(130px, 1.2fr) 62px 86px 30px; }
-.bill-line-row .bill-delcell button { min-width: 30px; }
-@media (max-width: 640px) {
-  .bill-line-row { grid-template-columns: minmax(0, 2fr) 62px 82px 30px; }
+.bill-line-row {
+  display: grid;
+  gap: 8px 10px;
+  align-items: start;
+  margin-bottom: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #f8fafc;
+  grid-template-columns: minmax(165px, 2fr) minmax(155px, 1.35fr) 74px 92px 36px;
+}
+.bill-line-row .bill-delcell { align-items: stretch; }
+.bill-line-row .bill-delcell button { width: 36px; min-width: 36px; height: 35px; justify-content: center; padding: 0; }
+@media (max-width: 680px) {
+  .bill-line-row { grid-template-columns: minmax(0, 1fr) 72px 86px 36px; }
   .bill-line-row .bill-namecell { grid-column: 1 / -1; }
 }
 .purchase-line-row { grid-template-columns: minmax(150px, 2fr) 64px 100px 96px 30px; }
@@ -300,7 +311,7 @@ table.kv td:first-child { color: var(--muted); width: 110px; }
 .main {
   max-width: 900px;
   margin: 0 auto;
-  padding: 0 14px 100px;
+  padding: 0 14px 148px;
   min-height: 100vh;
 }
 
@@ -353,16 +364,16 @@ table.kv td:first-child { color: var(--muted); width: 110px; }
 
 .fab {
   position: fixed;
-  right: 18px;
-  bottom: calc(78px + env(safe-area-inset-bottom, 0px));
+  right: 16px;
+  bottom: calc(74px + env(safe-area-inset-bottom, 0px));
   z-index: 45;
-  width: 58px;
-  height: 58px;
+  width: 50px;
+  height: 50px;
   border-radius: 50%;
   border: none;
   background: linear-gradient(135deg, #6366f1, #8b5cf6);
   color: #ffffff;
-  font-size: 30px;
+  font-size: 26px;
   line-height: 0;
   cursor: pointer;
   box-shadow: 0 8px 20px rgba(99, 102, 241, 0.5);
