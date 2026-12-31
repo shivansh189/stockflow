@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=10">
+  <link rel="stylesheet" href="styles.css?v=40">
 </head>
 <body>
   <div class="app-shell">
@@ -20,7 +20,7 @@
           <p class="page-sub" id="page-sub">Your shop at a glance</p>
         </div>
         <div class="topbar-right">
-          <span id="cloud-badge" class="cloud-badge cloud-off" hidden>☁ Cloud off</span>
+          <span id="cloud-badge" class="cloud-badge cloud-off" data-action="nav-sync" style="cursor:pointer" title="Cloud Sync &amp; Account" hidden>☁ Local Mode</span>
           <div id="topbar-actions"></div>
         </div>
       </header>
@@ -59,14 +59,25 @@
     </div>
   </div>
 
-  <!-- Bill Analysis Modal -->
+  <!-- Bill Analysis Modal (Dual-Mode: Add Stock & Deduct Stock) -->
   <div class="modal-overlay" id="modal-bill" hidden>
-    <div class="modal" style="width:min(820px,94vw)">
+    <div class="modal" style="width:min(900px,96vw)">
       <div class="modal-header">
-        <h2>📄 Bill Analysis</h2>
+        <h2 id="modal-bill-title">📄 Bill Analysis</h2>
         <button class="modal-close" id="bill-close" data-action="nav-cancel">✕</button>
       </div>
-      <p class="muted" id="bill-status" style="margin:0 0 10px">Analyzing…</p>
+      <div class="bill-mode-switch" id="bill-mode-switch">
+        <button type="button" class="bill-mode-btn active-add" id="bm-add" data-action="bill-set-mode" data-mode="add">➕ Add Stock (Bill In)</button>
+        <button type="button" class="bill-mode-btn" id="bm-deduct" data-action="bill-set-mode" data-mode="deduct">➖ Deduct Stock (Bill Out)</button>
+      </div>
+      <p class="muted" id="modal-bill-status" style="margin:0 0 10px">Analyzing…</p>
+      <div id="modal-bill-progress-wrap" class="hidden" style="margin-bottom:10px">
+        <div class="progress"><div id="modal-bill-progress-bar"></div></div>
+        <p class="muted progress-text" id="modal-bill-progress-text">0%</p>
+      </div>
+      <div id="bill-preview-wrap" class="bill-preview-wrap hidden">
+        <img id="bill-preview-img" alt="Uploaded bill preview">
+      </div>
       <div class="toolbar" style="margin-bottom:8px">
         <div class="muted" style="font-size:13px" id="bill-summary">No items yet</div>
         <div class="toolbar-right">
@@ -74,9 +85,28 @@
         </div>
       </div>
       <div id="bill-items"></div>
-      <div id="bill-progress-wrap" class="hidden">
-        <div class="progress"><div id="bill-progress-bar"></div></div>
-        <p class="muted" id="bill-progress-text">0%</p>
+      <div id="bill-deduct-opts" class="bill-deduct-opts hidden">
+        <div class="form-grid" style="margin-top:8px">
+          <div class="field" style="margin-bottom:6px">
+            <label>Reason for Deduction</label>
+            <select id="bill-deduct-reason">
+              <option value="Sale">Sold to customer</option>
+              <option value="Dispatch">Dispatch / Order</option>
+              <option value="Return">Return to supplier</option>
+              <option value="Damage">Damaged</option>
+              <option value="Transfer">Transfer</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+          <div class="field" style="margin-bottom:6px">
+            <label>Bill Reference / Note (optional)</label>
+            <input id="bill-deduct-note" type="text" placeholder="e.g. Sales Bill #1190">
+          </div>
+        </div>
+        <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:4px;font-size:13px">
+          <label style="display:flex;gap:6px;align-items:center;cursor:pointer"><input id="bill-deduct-sale" type="checkbox" style="width:auto"> 💰 Also count in Today's Sales</label>
+          <label style="display:flex;gap:6px;align-items:center;cursor:pointer"><input id="bill-deduct-clamp" type="checkbox" style="width:auto" onchange="renderBillItems()"> Clamp deduction to 0 if stock is short</label>
+        </div>
       </div>
       <details style="margin-top:10px">
         <summary class="muted" style="font-size:12px;cursor:pointer">Read the raw bill text (for checking)</summary>
@@ -448,7 +478,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="config.js?v=2"></script>
   <script src="cloud.js?v=4"></script>
-  <script src="app.js?v=39"></script>
+  <script src="app.js?v=40"></script>
   <script>
     try {
       if ('serviceWorker' in navigator && location.protocol !== 'file:') {

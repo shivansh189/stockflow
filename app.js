@@ -1,47 +1,65 @@
 'use strict';
 
 const DB_KEY = 'stockflow_db_v1';
-const CURRENCY = '₹';
+const AI_CFG_KEY = 'stockflow_ai_cfg_v1';
 const LOW_STOCK_DEFAULT = 5;
 
-const state = { products: [], serials: [], transactions: [], invoices: [], parties: [], payments: [], purchases: [], returns: [], billFormats: [] };
+const state = { products: [], serials: [], transactions: [], invoices: [], parties: [], payments: [], purchases: [], returns: [], billFormats: [], settings: { currency: '₹', lowStockDefault: 5 } };
 let currentPage = 'dashboard';
 let cloudLastSync = null;
 let cloudPushTimer = null;
 let cloudSessionEmail = null;
 let cloudAuthEmail = '';
 let cloudAuthStage = 'email';
-const bill = { file: null, progress: 0, busy: false, parsed: null };
+const bill = { file: null, progress: 0, busy: false, parsed: null, mode: 'add', previewUrl: '' };
 
 const tesseractLib = window.Tesseract || null;
 const createWorker = tesseractLib ? tesseractLib.createWorker.bind(tesseractLib) : null;
 
 let deductProductId = '';
+let deductTab = 'manual';
 let serialProductId = '';
 let manualProductId = '';
 let editingProductId = null;
+let stockSort = 'qty_asc';
+let stockStatusFilter = 'all';
+let stockCategoryFilter = 'all';
 const PAGE_TITLES = {
   dashboard: ['Home', 'Your shop at a glance — tap ＋ for quick actions'],
-  stock: ['Stock', 'All your products, quantities and status'],
-  add: ['Add Stock', 'Record new stock you received'],
-  deduct: ['Deduct Stock', 'Remove sold / damaged / lost quantities'],
+  stock: ['Stock', 'Organized by quantity, serial number & stock status'],
+  add: ['Add Stock', 'Upload a purchase bill or enter stock manually'],
+  deduct: ['Deduct Stock', 'Upload a sales/dispatch bill or remove stock manually'],
   purchases: ['Purchases', 'Stock you bought from suppliers'],
   billing: ['Bills (GST & Non-GST)', 'GST bills, non-GST bills & your personal bill format'],
   returns: ['Sales Returns', 'Items customers brought back — refund given, resellable stock comes back'],
   profit: ['📈 Profit Estimate', 'What each item earns you — cost vs selling price'],
   serials: ['Serial Numbers', 'Track individual serial numbers'],
   parties: ['Parties & Khata', 'Customers, suppliers, payments and who owes what'],
-  transactions: ['Transactions', 'Full history of stock movements'],
-  sync: ['☁️ Cloud Save', 'Your account saves everything automatically'],
+  transactions: ['Transactions', 'Full history of stock movements with 1-click Undo'],
+  sync: ['☁️ Cloud Save', 'Optional cloud sync across your devices'],
+  settings: ['⚙️ Settings & AI OCR', 'Currency, low-stock threshold, AI Vision OCR & backups'],
   more: ['More', 'All tools & features'],
 };
+
+function getCurrency() { return (state.settings && state.settings.currency) ? state.settings.currency : '₹'; }
+function getLowStockDefault() { const v = state.settings ? num(state.settings.lowStockDefault) : LOW_STOCK_DEFAULT; return v > 0 ? v : LOW_STOCK_DEFAULT; }
+function loadAiConfig() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(AI_CFG_KEY) || 'null');
+    if (raw && typeof raw === 'object') return { provider: raw.provider || 'none', apiKey: raw.apiKey || '', model: raw.model || '' };
+  } catch (e) {}
+  return { provider: 'none', apiKey: '', model: '' };
+}
+function saveAiConfig(cfg) {
+  try { localStorage.setItem(AI_CFG_KEY, JSON.stringify({ provider: cfg.provider || 'none', apiKey: cfg.apiKey || '', model: cfg.model || '' })); } catch (e) {}
+}
 
 /* ---------------- utils ---------------- */
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
 const $ = (id) => document.getElementById(id);
 function num(v) { const n = parseFloat(v); return isFinite(n) ? n : 0; }
 function esc(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
-function fmtMoney(n) { return CURRENCY + num(n).toFixed(2); }
+function fmtMoney(n) { return getCurrency() + num(n).toFixed(2); }
 function confirmDialog(msg, onYes) { if (window.confirm(msg)) onYes(); }
 function fmtDate(iso) { const d = new Date(iso); return d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
 
@@ -76,6 +94,8 @@ function loadState() {
       state.purchases = d.purchases || [];
       state.returns = d.returns || [];
       state.billFormats = d.billFormats || [];
+      state.manualSales = d.manualSales || [];
+      state.settings = Object.assign({ currency: '₹', lowStockDefault: 5 }, d.settings || {});
       migrateState();
       return;
     }
@@ -181,6 +201,7 @@ function render() {
     case 'parties': html = renderParties(); break;
     case 'transactions': html = renderTransactions(); break;
     case 'sync': html = renderSync(); break;
+    case 'settings': html = renderSettings(); break;
     case 'more': html = renderMore(); break;
   }
   host.innerHTML = html;
@@ -323,8 +344,9 @@ function renderMore() {
     ['➖', 'Deduct Stock', 'Sales, damages, losses', 'nav-deduct'],
     ['📥', 'Purchases', 'Bills from suppliers', 'nav-purchases'],
     ['🔢', 'Serial Numbers', 'Track units one-by-one', 'nav-serials'],
-    ['🧾', 'Transactions', 'Every stock movement', 'nav-transactions'],
-    ['☁️', 'Cloud Save', 'Account & sync status', 'nav-sync'],
+    ['🧾', 'Transactions', 'History & 1-click Undo', 'nav-transactions'],
+    ['⚙️', 'Settings & AI OCR', 'Currency, AI Vision & backups', 'nav-settings'],
+    ['☁️', 'Cloud Save', 'Optional multi-device sync', 'nav-sync'],
   ];
   let html = `<div class="tile-grid">`;
   tiles.forEach(([ic, t, d, act]) => {
@@ -335,16 +357,73 @@ function renderMore() {
   return html;
 }
 
-/* ---------------- stock ---------------- */
+/* ---------------- stock (quantity-organized) ---------------- */
+function getFilteredSortedStock(qOverride) {
+  const q = (qOverride !== undefined ? qOverride : (stockQuery || '')).toLowerCase().trim();
+  let rows = state.products.filter(p => {
+    if (q && !(
+      (p.name || '').toLowerCase().includes(q) ||
+      (p.sku || '').toLowerCase().includes(q) ||
+      (p.barcode || '').toLowerCase().includes(q) ||
+      (p.category || '').toLowerCase().includes(q) ||
+      (p.partNumber || '').toLowerCase().includes(q) ||
+      (p.brand || '').toLowerCase().includes(q) ||
+      (p.vehicleCompatibility || '').toLowerCase().includes(q)
+    )) return false;
+    if (stockCategoryFilter && stockCategoryFilter !== 'all' && (p.category || 'General') !== stockCategoryFilter) return false;
+    if (stockStatusFilter && stockStatusFilter !== 'all') {
+      const qty = p.quantity || 0;
+      const th = p.lowStockThreshold || 0;
+      if (stockStatusFilter === 'out' && qty > 0) return false;
+      if (stockStatusFilter === 'low' && !(qty > 0 && qty <= th)) return false;
+      if (stockStatusFilter === 'ok' && qty <= th) return false;
+    }
+    return true;
+  });
+  rows = rows.slice();
+  if (stockSort === 'qty_asc') rows.sort((a, b) => (a.quantity || 0) - (b.quantity || 0) || (a.name || '').localeCompare(b.name || ''));
+  else if (stockSort === 'qty_desc') rows.sort((a, b) => (b.quantity || 0) - (a.quantity || 0) || (a.name || '').localeCompare(b.name || ''));
+  else if (stockSort === 'sku') rows.sort((a, b) => (a.sku || '').localeCompare(b.sku || '', undefined, { numeric: true }));
+  else if (stockSort === 'name') rows.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  else if (stockSort === 'value_desc') rows.sort((a, b) => ((b.quantity || 0) * (b.unitPrice || 0)) - ((a.quantity || 0) * (a.unitPrice || 0)));
+  return rows;
+}
+
 function renderStock() {
-  const q = (stockQuery || '').toLowerCase();
-  const rows = state.products.filter(p => (p.name || '').toLowerCase().includes(q) || (p.sku || '').toLowerCase().includes(q) || (p.barcode || '').toLowerCase().includes(q) || (p.category || '').toLowerCase().includes(q) || (p.partNumber || '').toLowerCase().includes(q) || (p.brand || '').toLowerCase().includes(q) || (p.vehicleCompatibility || '').toLowerCase().includes(q));
+  const rows = getFilteredSortedStock();
+  const cats = Array.from(new Set(state.products.map(p => p.category || 'General'))).sort();
   let html = `<div class="toolbar">
-    <input class="search-input" id="stock-search" placeholder="🔍 Search by name, SKU, brand…" value="${esc(stockQuery || '')}" oninput="stockSearchInput(this.value)" enterkeyhint="search">
-    <div class="toolbar-right"><button class="btn btn-primary" data-action="product-new">✚ New Product</button></div>
+    <input class="search-input" id="stock-search" placeholder="🔍 Search name, SKU, serial, brand…" value="${esc(stockQuery || '')}" oninput="stockSearchInput(this.value)" enterkeyhint="search">
+    <div class="toolbar-right" style="flex-wrap:wrap">
+      <button class="btn btn-sm" data-action="stock-export-csv" title="Export inventory to CSV">⬇ CSV</button>
+      <button class="btn btn-sm" data-action="stock-export-xlsx" title="Export inventory to Excel">📊 Excel</button>
+      <button class="btn btn-sm" data-action="stock-template" title="Download sample CSV sheet">📄 Template</button>
+      <button class="btn btn-primary" data-action="product-new">✚ New Product</button>
+    </div>
+  </div>
+  <div class="stock-controls">
+    <select id="stock-sort" onchange="stockSort=this.value; renderStock()">
+      <option value="qty_asc" ${stockSort === 'qty_asc' ? 'selected' : ''}>Sort: Quantity (Low → High)</option>
+      <option value="qty_desc" ${stockSort === 'qty_desc' ? 'selected' : ''}>Sort: Quantity (High → Low)</option>
+      <option value="sku" ${stockSort === 'sku' ? 'selected' : ''}>Sort: Serial / SKU (A–Z)</option>
+      <option value="name" ${stockSort === 'name' ? 'selected' : ''}>Sort: Name (A–Z)</option>
+      <option value="value_desc" ${stockSort === 'value_desc' ? 'selected' : ''}>Sort: Highest Value</option>
+    </select>
+    <select id="stock-status-filter" onchange="stockStatusFilter=this.value; renderStock()">
+      <option value="all" ${stockStatusFilter === 'all' ? 'selected' : ''}>All Status (${state.products.length})</option>
+      <option value="low" ${stockStatusFilter === 'low' ? 'selected' : ''}>⚠️ Low Stock</option>
+      <option value="out" ${stockStatusFilter === 'out' ? 'selected' : ''}>🔴 Out of Stock</option>
+      <option value="ok" ${stockStatusFilter === 'ok' ? 'selected' : ''}>✅ In Stock</option>
+    </select>
+    <select id="stock-cat-filter" onchange="stockCategoryFilter=this.value; renderStock()">
+      <option value="all" ${stockCategoryFilter === 'all' ? 'selected' : ''}>All Categories</option>
+      ${cats.map(c => `<option value="${esc(c)}" ${stockCategoryFilter === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+    </select>
+    <button class="btn btn-sm btn-success" data-action="goto-add-bill">📄 + Bill In</button>
+    <button class="btn btn-sm btn-danger" data-action="goto-deduct-bill">📄 − Bill Out</button>
   </div>`;
   html += `<div class="card table-wrap"><table class="data">`;
-  html += `<thead><tr><th>Product</th><th>SKU</th><th>Category</th><th>Unit Price</th><th>In Stock</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead><tbody id="stock-tbody">`;
+  html += `<thead><tr><th>Product</th><th>SKU / Serial</th><th>Category</th><th>Unit Price</th><th>Quantity</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead><tbody id="stock-tbody">`;
   html += stockRowsHtml(rows);
   html += `</tbody></table></div>`;
   $('page').innerHTML = html;
@@ -355,16 +434,22 @@ function renderStock() {
 function stockRowsHtml(rows) {
   let html = '';
   if (rows.length === 0) {
-    html += `<tr><td colspan="7"><div class="empty">No products found.</div></td></tr>`;
+    html += `<tr><td colspan="7"><div class="empty">No matching products. Add one manually or upload a bill / spreadsheet.</div></td></tr>`;
   }
   rows.forEach(p => {
     const st = stockStatus(p);
     html += `<tr>
-      <td><div class="strong">${esc(p.name)}</div></td>
+      <td><div class="strong">${esc(p.name)}</div>${p.brand ? `<div class="muted" style="font-size:11.5px">${esc(p.brand)}${p.partNumber ? ' · ' + esc(p.partNumber) : ''}</div>` : ''}</td>
       <td class="mono">${esc(p.sku || '—')}</td>
-      <td>${esc(p.category || '—')}</td>
+      <td>${esc(p.category || 'General')}</td>
       <td>${fmtMoney(p.unitPrice)}</td>
-      <td><span class="strong">${p.quantity}</span></td>
+      <td>
+        <div class="qty-stepper">
+          <button type="button" class="qty-step-btn" data-action="stock-step" data-id="${p.id}" data-delta="-1" title="Deduct 1">−</button>
+          <span class="qty-step-val">${p.quantity || 0}</span>
+          <button type="button" class="qty-step-btn" data-action="stock-step" data-id="${p.id}" data-delta="1" title="Add 1">+</button>
+        </div>
+      </td>
       <td><span class="badge ${st.cls}">${st.label}</span></td>
       <td><div class="row-actions" style="justify-content:flex-end">
         <button class="btn btn-sm" data-action="product-edit" data-id="${p.id}">✏️ Edit</button>
@@ -377,14 +462,82 @@ function stockRowsHtml(rows) {
   return html;
 }
 
+function quickStepStock(productId, delta) {
+  const p = state.products.find(x => x.id === productId);
+  if (!p) return;
+  if (delta < 0 && (p.quantity || 0) + delta < 0) { toast('❌ Stock is already 0', 'error'); return; }
+  if (delta > 0) addStockEntry({ productId: p.id, name: p.name, quantity: delta, source: 'manual', note: 'Quick +1' });
+  else deductStockEntry({ productId: p.id, quantity: Math.abs(delta), serialNumbers: [], reason: 'Quick −1', source: 'manual' });
+}
+
+function downloadBlob(content, filename, mime) {
+  const blob = content instanceof Blob ? content : new Blob([content], { type: mime });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
+
+function exportStockCsv() {
+  const rows = getFilteredSortedStock('');
+  const hdr = ['SKU', 'Product Name', 'Category', 'Quantity', 'Low Stock Alert', 'Status', 'Unit Price', 'Cost Price', 'Stock Value', 'Part Number', 'Brand', 'Barcode'];
+  const escCsv = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const lines = [hdr.map(escCsv).join(',')].concat(rows.map(p => [
+    p.sku || '', p.name || '', p.category || 'General', p.quantity || 0, p.lowStockThreshold || 0,
+    stockStatus(p).label, num(p.unitPrice).toFixed(2), num(p.costPrice).toFixed(2),
+    (num(p.quantity) * num(p.unitPrice)).toFixed(2), p.partNumber || '', p.brand || '', p.barcode || ''
+  ].map(escCsv).join(',')));
+  downloadBlob(lines.join('\r\n'), 'stockflow_inventory.csv', 'text/csv;charset=utf-8');
+  toast('✅ Exported ' + rows.length + ' products to CSV', 'success');
+}
+
+async function exportStockExcel() {
+  try {
+    await loadScriptOnce('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js', 'XLSX', 'https://unpkg.com/xlsx@0.18.5/dist/xlsx.full.min.js');
+    const rows = getFilteredSortedStock('').map(p => ({
+      SKU: p.sku || '',
+      'Product Name': p.name || '',
+      Category: p.category || 'General',
+      Quantity: p.quantity || 0,
+      'Low Stock Alert': p.lowStockThreshold || 0,
+      Status: stockStatus(p).label,
+      'Unit Price': num(p.unitPrice),
+      'Cost Price': num(p.costPrice),
+      'Stock Value': +(num(p.quantity) * num(p.unitPrice)).toFixed(2),
+      'Part Number': p.partNumber || '',
+      Brand: p.brand || '',
+      Barcode: p.barcode || '',
+    }));
+    const ws = window.XLSX.utils.json_to_sheet(rows);
+    const wb = window.XLSX.utils.book_new();
+    window.XLSX.utils.book_append_sheet(wb, ws, 'Inventory');
+    window.XLSX.writeFile(wb, 'stockflow_inventory.xlsx');
+    toast('✅ Exported ' + rows.length + ' products to Excel', 'success');
+  } catch (e) {
+    toast('Excel library offline — downloading CSV instead', 'info');
+    exportStockCsv();
+  }
+}
+
+function downloadCsvTemplate() {
+  const sample = [
+    'SKU,Product Name,Category,Quantity,Unit Price,Cost Price,Brand',
+    'STL-0001,Steel Rod 12mm,Raw Material,40,85,68,Tata',
+    'EL-0101,LED Bulb 9W Cool White,Electrical,50,120,85,Philips',
+    'BRN-0044,Brass Nut M8,Hardware,100,12,8,Generic',
+  ].join('\r\n');
+  downloadBlob(sample, 'stockflow_template.csv', 'text/csv;charset=utf-8');
+  toast('📄 Template downloaded — edit in Excel and upload in Add Stock!', 'success');
+}
+
 /* live stock search — updates only the table (input keeps its focus while typing) */
 function stockSearchInput(q) {
   stockQuery = q;
   const tbody = document.getElementById('stock-tbody');
   if (!tbody) return;
-  const low = (q || '').toLowerCase();
-  const rows = state.products.filter(p => (p.name || '').toLowerCase().includes(low) || (p.sku || '').toLowerCase().includes(low) || (p.barcode || '').toLowerCase().includes(low) || (p.category || '').toLowerCase().includes(low) || (p.partNumber || '').toLowerCase().includes(low) || (p.brand || '').toLowerCase().includes(low) || (p.vehicleCompatibility || '').toLowerCase().includes(low));
-  tbody.innerHTML = stockRowsHtml(rows);
+  tbody.innerHTML = stockRowsHtml(getFilteredSortedStock(q));
 }
 
 /* ---------------- add stock ---------------- */
@@ -427,21 +580,25 @@ function renderAddStock() {
       <button type="submit" class="btn btn-primary btn-lg">➕ Add to Stock</button>
     </form>`;
   } else {
-    html += `<div class="card" style="max-width:600px">
-      <h3>Add Stock from a Bill or Spreadsheet 📄</h3>
+    html += `<div class="card" style="max-width:640px">
+      <h3>➕ Add Stock from ANY Bill or Spreadsheet 📄</h3>
       <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px">
-        <div class="muted" style="font-size:13px"><strong style="color:var(--text)">Step 1 —</strong> Upload a bill photo, supplier PDF, or your stock Excel / CSV sheet</div>
-        <div class="muted" style="font-size:13px"><strong style="color:var(--text)">Step 2 —</strong> Every product on it is found automatically — new items get created, existing ones match</div>
-        <div class="muted" style="font-size:13px"><strong style="color:var(--text)">Step 3 —</strong> Check the list, fix quantities, then <strong>Add All</strong></div>
+        <div class="muted" style="font-size:13px"><strong style="color:var(--text)">Step 1 —</strong> Upload a bill photo, thermal receipt, supplier PDF, or Excel / CSV sheet</div>
+        <div class="muted" style="font-size:13px"><strong style="color:var(--text)">Step 2 —</strong> Every product &amp; quantity is extracted automatically and matched to your stock</div>
+        <div class="muted" style="font-size:13px"><strong style="color:var(--text)">Step 3 —</strong> Review / edit any line, then tap <strong>➕ Add All to Stock</strong></div>
       </div>
-      <div class="dropzone" id="bill-dropzone" data-action="bill-dropzone">
+      <div class="dropzone" id="bill-dropzone" data-action="bill-dropzone" data-mode="add">
         <div class="dz-icon">🖼️</div>
-        <div><strong>Tap to upload</strong> or drop a file here</div>
-        <div class="muted" style="font-size:12px;margin-top:6px">📷 Bill photo · 📑 PDF · 📊 Excel (.xlsx) · 📄 CSV — whole stock lists work too</div>
+        <div><strong>Tap to upload</strong> or drop a purchase bill here</div>
+        <div class="muted" style="font-size:12px;margin-top:6px">📷 Photo / Receipt · 📑 PDF · 📊 Excel (.xlsx) · 📄 CSV — works offline &amp; online</div>
       </div>
-      <input type="file" id="bill-file" accept="image/*,.pdf,.csv,.xlsx,.xls,.tsv,.txt" style="display:none" onchange="billFileSelected(this)">
-      <div id="bill-progress-wrap" class="hidden" style="margin-top:14px"><div class="progress"><div id="bill-progress-bar"></div></div><p class="muted" id="bill-progress-text">0%</p></div>
-      <p class="muted" id="bill-status" style="margin-bottom:0">No bill uploaded yet.</p>
+      <input type="file" id="bill-file" accept="image/*,.pdf,.csv,.xlsx,.xls,.tsv,.txt" style="display:none" onchange="billFileSelected(this, 'add')">
+      <input type="file" id="bill-camera" accept="image/*" capture="environment" style="display:none" onchange="billFileSelected(this, 'add')">
+      <div class="bill-sample-bar">
+        <button type="button" class="btn btn-sm" data-action="bill-camera" data-mode="add">📷 Take Photo</button>
+        <button type="button" class="btn btn-sm" data-action="bill-sample" data-mode="add">✨ Try Sample Purchase Bill</button>
+        <button type="button" class="btn btn-sm" data-action="nav-settings">🤖 AI Vision OCR Settings</button>
+      </div>
     </div>`;
   }
 
@@ -452,13 +609,52 @@ function renderAddStock() {
 }
 
 function renderBillModal() {
+  applyBillModeUi();
   renderBillItems();
   document.getElementById('modal-bill').removeAttribute('hidden');
 }
 
-function closeBillModal() { document.getElementById('modal-bill').setAttribute('hidden', ''); bill.busy = false; bill.progress = 0; billItems = []; billMeta = { hasGst: false, gstin: '', rawText: '', kind: '' }; }
+function closeBillModal() {
+  document.getElementById('modal-bill').setAttribute('hidden', '');
+  bill.busy = false;
+  bill.progress = 0;
+  if (bill.previewUrl) { try { URL.revokeObjectURL(bill.previewUrl); } catch (e) {} bill.previewUrl = ''; }
+  const pw = document.getElementById('bill-preview-wrap');
+  if (pw) pw.classList.add('hidden');
+  billItems = [];
+  billMeta = { hasGst: false, gstin: '', rawText: '', kind: '' };
+}
 
-function billFileSelected(input) { if (input.files && input.files[0]) runBillAnalysis(input.files[0]); }
+function applyBillModeUi() {
+  const isDeduct = bill.mode === 'deduct';
+  const title = document.getElementById('modal-bill-title');
+  if (title) title.textContent = isDeduct ? '📄 Bill Analysis — Deduct Stock' : '📄 Bill Analysis — Add Stock';
+  const bmAdd = document.getElementById('bm-add');
+  const bmDed = document.getElementById('bm-deduct');
+  if (bmAdd) bmAdd.className = 'bill-mode-btn' + (isDeduct ? '' : ' active-add');
+  if (bmDed) bmDed.className = 'bill-mode-btn' + (isDeduct ? ' active-deduct' : '');
+  const dedOpts = document.getElementById('bill-deduct-opts');
+  if (dedOpts) dedOpts.classList.toggle('hidden', !isDeduct);
+  const confirmBtn = document.getElementById('bill-add');
+  if (confirmBtn) {
+    confirmBtn.textContent = isDeduct ? '➖ Deduct All from Stock' : '➕ Add All to Stock';
+    confirmBtn.className = 'btn ' + (isDeduct ? 'btn-danger' : 'btn-primary');
+  }
+}
+
+function setBillMode(mode) {
+  bill.mode = mode === 'deduct' ? 'deduct' : 'add';
+  applyBillModeUi();
+  renderBillItems();
+}
+
+function billFileSelected(input, mode) {
+  if (input.files && input.files[0]) {
+    const f = input.files[0];
+    input.value = '';
+    runBillAnalysis(f, mode || bill.mode || 'add');
+  }
+}
 
 /* lazy CDN loaders — only fetched when the user actually uploads that file type.
    altUrl is a second CDN in case the first one is blocked/slow on the user's network. */
@@ -479,22 +675,174 @@ function loadScriptOnce(url, globalKey, altUrl) {
   });
 }
 
-function setBillStatus(html) { const el = document.getElementById('bill-status'); if (el) el.innerHTML = html; }
+function setBillStatus(html) { const el = document.getElementById('modal-bill-status'); if (el) el.innerHTML = html; }
 
 function setBillProgress(pct, label) {
-  const wrap = document.getElementById('bill-progress-wrap');
+  const wrap = document.getElementById('modal-bill-progress-wrap');
   if (!wrap) return;
   wrap.classList.remove('hidden');
-  document.getElementById('bill-progress-bar').style.width = Math.max(0, Math.min(100, pct)) + '%';
-  document.getElementById('bill-progress-text').textContent = label || (Math.round(pct) + '%');
+  document.getElementById('modal-bill-progress-bar').style.width = Math.max(0, Math.min(100, pct)) + '%';
+  document.getElementById('modal-bill-progress-text').textContent = label || (Math.round(pct) + '%');
+}
+
+/* Optional AI Vision boost (Gemini / OpenAI) for messy or handwritten bills */
+async function extractBillWithAI(file) {
+  const cfg = loadAiConfig();
+  if (!cfg.apiKey || (cfg.provider !== 'gemini' && cfg.provider !== 'openai')) return null;
+  const prompt = 'Extract every purchased/sold product line item from this bill. Do NOT include subtotals, grand totals, GST/tax, shipping, or headers. Return ONLY a JSON array of objects with keys: "sku" (string or ""), "name" (string), "qty" (positive number), "price" (unit price number or 0).';
+  const buf = await file.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  const b64 = btoa(bin);
+  const mime = file.type || 'image/png';
+  try {
+    let text = '';
+    if (cfg.provider === 'gemini') {
+      const model = (cfg.model || 'gemini-2.5-flash').trim();
+      const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(cfg.apiKey), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mime, data: b64 } }] }],
+          generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
+        }),
+      });
+      if (!resp.ok) return null;
+      const j = await resp.json();
+      text = j?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    } else {
+      const model = (cfg.model || 'gpt-4o-mini').trim();
+      const resp = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.apiKey },
+        body: JSON.stringify({
+          model,
+          temperature: 0.1,
+          messages: [
+            { role: 'system', content: prompt },
+            { role: 'user', content: [{ type: 'text', text: 'Extract all line items as JSON array.' }, { type: 'image_url', image_url: { url: 'data:' + mime + ';base64,' + b64 } }] },
+          ],
+        }),
+      });
+      if (!resp.ok) return null;
+      const j = await resp.json();
+      text = j?.choices?.[0]?.message?.content || '';
+    }
+    const m = text.match(/\[[\s\S]*\]/);
+    const arr = JSON.parse(m ? m[0] : text);
+    if (!Array.isArray(arr) || !arr.length) return null;
+    return arr.map(it => ({
+      name: String(it.name || '').trim(),
+      sku: String(it.sku || '').trim(),
+      qty: num(it.qty) || 1,
+      price: num(it.price) || 0,
+    })).filter(it => it.name && it.qty > 0);
+  } catch (e) {
+    return null;
+  }
+}
+
+/* Generate a realistic printed invoice PNG on Canvas so anyone can test Add/Deduct OCR in 1 click */
+function runSampleBillTest(mode) {
+  const isDeduct = mode === 'deduct';
+  const c = document.createElement('canvas');
+  c.width = 1040;
+  c.height = 680;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, c.width, c.height);
+
+  ctx.fillStyle = '#f1f5f9';
+  ctx.fillRect(36, 28, 968, 86);
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(36, 28, 968, 86);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 28px Arial, sans-serif';
+  ctx.fillText(isDeduct ? 'RETAIL SALES / DISPATCH BILL' : 'SUPPLIER TAX INVOICE', 56, 66);
+  ctx.fillStyle = '#475569';
+  ctx.font = '16px Arial, sans-serif';
+  ctx.fillText((isDeduct ? 'Bill No: SALE-1190' : 'Invoice No: INV-0842') + '   |   Date: 31/12/2026   |   GSTIN: 27AABCA1234F1Z5', 56, 98);
+
+  const y0 = 148;
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(36, y0, 968, 42);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 18px Arial, sans-serif';
+  ctx.fillText('Sr', 52, y0 + 27);
+  ctx.fillText('Item Description', 120, y0 + 27);
+  ctx.fillText('Qty', 580, y0 + 27);
+  ctx.fillText('MRP', 710, y0 + 27);
+  ctx.fillText('Amount', 860, y0 + 27);
+
+  const sampleProds = state.products.slice(0, 3);
+  const rows = isDeduct
+    ? (sampleProds.length ? sampleProds.map((p, idx) => [String(idx + 1), p.name, String(Math.max(1, Math.min(3, Math.floor((p.quantity || 2) / 2) || 1))), num(p.unitPrice || 100).toFixed(2)]) : [
+        ['1', 'Steel Rod 12mm', '4', '85.00'],
+        ['2', 'Copper Wire 1.5mm', '2', '220.00'],
+        ['3', 'PVC Pipe 40mm', '3', '45.00'],
+      ])
+    : [
+        ['1', sampleProds[0] ? sampleProds[0].name : 'Steel Rod 12mm', '15', num(sampleProds[0]?.unitPrice || 85).toFixed(2)],
+        ['2', sampleProds[1] ? sampleProds[1].name : 'Copper Wire 1.5mm', '8', num(sampleProds[1]?.unitPrice || 220).toFixed(2)],
+        ['3', 'LED Bulb 9W Cool White', '20', '120.00'],
+      ];
+
+  let y = y0 + 42;
+  let sub = 0;
+  ctx.font = '19px Arial, sans-serif';
+  rows.forEach((r, idx) => {
+    const amt = num(r[2]) * num(r[3]);
+    sub += amt;
+    ctx.fillStyle = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
+    ctx.fillRect(36, y, 968, 52);
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.strokeRect(36, y, 968, 52);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillText(r[0], 52, y + 32);
+    ctx.fillText(r[1], 120, y + 32);
+    ctx.fillText(r[2], 580, y + 32);
+    ctx.fillText(r[3], 710, y + 32);
+    ctx.fillText(amt.toFixed(2), 860, y + 32);
+    y += 52;
+  });
+
+  y += 30;
+  const gst = sub * 0.18;
+  ctx.fillStyle = '#334155';
+  ctx.fillText('Subtotal:    ' + sub.toFixed(2), 680, y);
+  ctx.fillText('GST (18%):   ' + gst.toFixed(2), 680, y + 32);
+  ctx.font = 'bold 20px Arial, sans-serif';
+  ctx.fillStyle = '#0f172a';
+  ctx.fillText('Grand Total: ' + (sub + gst).toFixed(2), 680, y + 70);
+
+  c.toBlob(function (blob) {
+    if (!blob) return;
+    const f = new File([blob], isDeduct ? 'sample_sales_bill.png' : 'sample_purchase_bill.png', { type: 'image/png' });
+    runBillAnalysis(f, mode);
+  }, 'image/png');
 }
 
 /* route the uploaded file by type: image / pdf / csv / excel */
-async function runBillAnalysis(file) {
+async function runBillAnalysis(file, mode) {
   if (!file) return;
   bill.busy = true;
+  bill.mode = mode === 'deduct' ? 'deduct' : 'add';
   billItems = [];
   billMeta = { hasGst: false, gstin: '', rawText: '', kind: '' };
+  if (bill.previewUrl) { try { URL.revokeObjectURL(bill.previewUrl); } catch (e) {} bill.previewUrl = ''; }
+  const pw = document.getElementById('bill-preview-wrap');
+  const pi = document.getElementById('bill-preview-img');
+  if (file.type && file.type.indexOf('image/') === 0 && pw && pi) {
+    bill.previewUrl = URL.createObjectURL(file);
+    pi.src = bill.previewUrl;
+    pw.classList.remove('hidden');
+  } else if (pw) {
+    pw.classList.add('hidden');
+  }
+  applyBillModeUi();
   document.getElementById('modal-bill').removeAttribute('hidden');
   setBillProgress(2, 'Starting…');
   const runId = (bill.runId = (bill.runId || 0) + 1);
@@ -503,7 +851,7 @@ async function runBillAnalysis(file) {
     if (!bill.busy || bill.runId !== runId) return;
     bill.busy = false;
     setBillProgress(0);
-    setBillStatus('⚠️ This bill is taking too long to read.<br><span style="font-size:12px">Keep this app open in the foreground and try again, or upload a photo of the bill. You can also add items with ＋ Add Row.</span>');
+    setBillStatus('⚠️ This bill is taking too long to read.<br><span style="font-size:12px">Keep this app open in the foreground and try again, or upload a sharper photo. You can also add items with ＋ Add Row.</span>');
   }, 180000);
   const ext = (file.name.split('.').pop() || '').toLowerCase();
   try {
@@ -512,6 +860,19 @@ async function runBillAnalysis(file) {
     let rowsBox = null;
     if (file.type && file.type.indexOf('image/') === 0) {
       billMeta.kind = 'image';
+      const aiCfg = loadAiConfig();
+      if (aiCfg.apiKey && (aiCfg.provider === 'gemini' || aiCfg.provider === 'openai')) {
+        setBillStatus('🤖 Reading bill with AI Vision (' + aiCfg.provider + ')…');
+        setBillProgress(35, 'Analyzing with AI Vision…');
+        const aiItems = await extractBillWithAI(file);
+        if (aiItems && aiItems.length) {
+          billMeta.rawText = 'Extracted via AI Vision (' + aiCfg.provider + ')';
+          finishBillAnalysis(aiItems, 'image (AI Vision)');
+          clearTimeout(watchdog);
+          bill.busy = false;
+          return;
+        }
+      }
       setBillStatus('🖨️ Reading the bill image (running text recognition)…');
       const o = await ocrToRows(file, setBillProgress);
       text = o.text; rowsBox = o.rows;
@@ -545,7 +906,6 @@ async function runBillAnalysis(file) {
       let items = (rowsBox && rowsBox.length) ? parseBillRows(rowsBox) : [];
       if (!items.length) items = parseBillItems(text);
       if (!items.length && billMeta.kind === 'pdf') {
-        // text layer was there but unusable (odd fonts / one long blob) - read the pages like a photo
         setBillStatus('PDF text not readable — reading the pages like a photo…');
         try {
           const o = await pdfBillText(file, setBillProgress, true);
@@ -553,7 +913,7 @@ async function runBillAnalysis(file) {
           items = (o.rows && o.rows.length) ? parseBillRows(o.rows) : [];
           if (!items.length && o.text) items = parseBillItems(o.text);
         } catch (e2) {
-          if (e2 && /could not be drawn/i.test(String(e2.message))) throw e2;   // render failure → tell the user
+          if (e2 && /could not be drawn/i.test(String(e2.message))) throw e2;
         }
       }
       finishBillAnalysis(items, billMeta.kind === 'image' ? 'image' : 'pdf');
@@ -1189,7 +1549,25 @@ function parseRowHeuristic(words) {
     const prev = ((words[i - 1] || {}).s || '').trim();
     if (/^qty/i.test(prev)) { const pm = prev.match(/qty[^0-9]*(\d+)/i); if (pm) { qty = parseFloat(pm[1]); numIdx.splice(numIdx.indexOf(i), 1); } else if (/^(qty\.?|quantity)[:=]?$/i.test(prev)) { qty = val(i); numIdx.splice(numIdx.indexOf(i), 1); } if (qty) { qtySrc = 'kw'; break; } }
   }
-  // 2) "4 x 190" pair — standalone x between numbers, or merged "30x 18"
+  // 2) "4 x 190" pair OR leading "2 x Wireless Mouse 1198.00" — standalone x between numbers, merged "30x 18", or leading qty x name
+  if (!qty) {
+    // 2a) leading "2 x Product Name [1198.00]" or "2x Product Name"
+    if (words.length >= 3 && billNumWord(words[0].s) && /^[x×*]$/i.test(words[1].s) && /[a-z]/i.test(words[2].s)) {
+      const q = val(0);
+      if (q > 0 && q < 10000) {
+        qty = q; qtySrc = 'lead_x';
+        const ix0 = numIdx.indexOf(0); if (ix0 >= 0) numIdx.splice(ix0, 1);
+      }
+    }
+    // 2b) leading "5 pcs Product Name [600.00]"
+    if (!qty && words.length >= 3 && billNumWord(words[0].s) && BILL_UNIT_WORDS.test(String(words[1].s).replace(/[.:]$/, '')) && /[a-z]/i.test(words[2].s)) {
+      const q = val(0);
+      if (q > 0 && q < 10000) {
+        qty = q; qtySrc = 'lead_unit';
+        const ix0 = numIdx.indexOf(0); if (ix0 >= 0) numIdx.splice(ix0, 1);
+      }
+    }
+  }
   if (!qty) {
     for (let k = 1; k < words.length - 1; k++) {
       if (/^[x×]$/i.test(words[k].s)) {
@@ -1250,7 +1628,8 @@ function parseRowHeuristic(words) {
   else if (rateVal) price = rateVal;
   else if (qtySrc === 'triplet') price = tripPrice;
   else if (qtySrc === 'pair') price = pairPrice;
-  else if (qtySrc === 'unit') price = amount;
+  else if (qtySrc === 'lead_x' || qtySrc === 'lead_unit') price = amount > 0 && qty > 0 ? Math.round((amount / qty) * 100) / 100 : 0;
+  else if (qtySrc === 'unit') price = amount > 0 && qty > 1 ? Math.round((amount / qty) * 100) / 100 : amount;
   else if (amount) {
     const per = Math.round((amount / qty) * 100) / 100;
     if (qtySrc === 'kw') price = (qty > 1 && (amount % qty === 0 || String(per).length <= 6) && per < amount) ? per : amount;
@@ -1490,38 +1869,95 @@ function standaloneNumbers(line) {
 function parseBillItems(text) {
   const rawLines = String(text || '').split(/\r?\n/);
   const items = [];
-  for (let raw of rawLines) {
+  const subLineRe = /^(?:qty\.?\s*[:\-]?\s*)?(\d+(?:\.\d+)?)\s*(?:pcs?|pieces?|nos?|units?|boxes?|packs?|bags?|rolls?|bottles?|kgs?|gms?|ltrs?|litres?|liters?|ml|m|mtrs?)?\s*(?:@|x|×|\*)\s*(?:₹|rs\.?|inr|\$)?\s*([\d,]+(?:\.\d{1,2})?)/i;
+  let pendingName = '';
+  for (let idx = 0; idx < rawLines.length; idx++) {
+    const raw = rawLines[idx];
     let line = raw.replace(/[|*_#]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!line || line.length < 2) { pendingName = ''; continue; }
+    if (BILL_SKIP_RE.test(line)) { pendingName = ''; continue; }
+
+    // 2-line thermal receipt detail line ("3 bag @ 390.00   1170.00") following a product name line
+    const subM = line.match(subLineRe);
+    if (subM && pendingName) {
+      const q = parseFloat(subM[1]);
+      const p = parseFloat(subM[2].replace(/,/g, ''));
+      if (q > 0 && q <= 100000) {
+        items.push({ name: pendingName.slice(0, 60), qty: q, price: isFinite(p) ? p : 0 });
+        pendingName = '';
+        if (items.length >= 40) break;
+        continue;
+      }
+    }
+
+    // Lookahead: if next line is a "3 bag @ 390.00" detail line, treat this line purely as product name
+    if (idx + 1 < rawLines.length) {
+      const nextClean = rawLines[idx + 1].replace(/[|*_#]+/g, ' ').replace(/\s+/g, ' ').trim();
+      if (subLineRe.test(nextClean) && /[a-z]{2}/i.test(line)) {
+        pendingName = line.replace(/^\s*\d{1,3}[.)]\s+/, '').trim();
+        continue;
+      }
+    }
+
     line = line.replace(/(\d)\s*[.)](?=[A-Za-z])/g, '$1. ');   // "4.Brass" (OCR lost the space)
     line = line.replace(/\b(qty|quantity)\s*[:=]\s*(\d{1,5})\b/gi, 'qty $2'); // "qty:5" glued
-    line = line.replace(/(\d)(nos|pcs|pieces|units|boxes|packs|pairs)\b/gi, '$1 $2'); // "3nos" glued
+    line = line.replace(/(\d)(nos|pcs|pieces|units|boxes|packs|pairs|bags)\b/gi, '$1 $2'); // "3nos" glued
     line = line.replace(/^\s*\d{1,3}[.)]\s+/, '');              // leading list serial "1." "2)"
-    if (line.length < 3 || !/\d/.test(line)) continue;          // no numbers → header/footer text
-    if (BILL_SKIP_RE.test(line)) continue;
+    if (line.length < 3 || !/\d/.test(line)) {
+      pendingName = /[a-z]{2}/i.test(line) ? line : '';
+      continue;
+    }
     let words = line.split(/\s+/).filter(Boolean).map(s => ({ x: 0, s: s }));
     words = words.reduce((acc, w) => acc.concat(billSplitWord(w)), []);
-    if (words.length < 2) continue;
-    // same smart reader as the image/PDF row path (qty/rate/amount, MRP, pairs, units, triplets)
+    if (words.length < 2) { pendingName = ''; continue; }
     const it = parseRowHeuristic(words);
-    if (!it) continue;
+    if (!it) { pendingName = /[a-z]{2}/i.test(line) ? line : ''; continue; }
     items.push({ name: it.name.slice(0, 60), qty: it.qty, price: it.price });
+    pendingName = '';
     if (items.length >= 40) break;
   }
   return items;
 }
 
-/* --- choose which existing stock item each parsed row belongs to (fuzzy name match) --- */
+/* --- choose which existing stock item each parsed row belongs to (SKU + fuzzy token match) --- */
 function matchExistingProducts(items) {
   const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
-  const squish = s => norm(s).replace(/ /g, '');   // "Brass Nut M8" === "NutM8" after OCR space loss
+  const squish = s => norm(s).replace(/ /g, '');
+  const tokenScore = (a, b) => {
+    const ta = new Set(norm(a).split(' ').filter(t => t.length >= 2));
+    const tb = new Set(norm(b).split(' ').filter(t => t.length >= 2));
+    if (!ta.size || !tb.size) return 0;
+    let overlap = 0;
+    ta.forEach(t => { if (tb.has(t)) overlap++; });
+    const jaccard = overlap / (ta.size + tb.size - overlap);
+    const contain = overlap / Math.min(ta.size, tb.size);
+    return 0.55 * jaccard + 0.45 * contain;
+  };
   return items.map(it => {
     let match = '';
+    const skuKey = squish(it.sku || it.barcode || '');
+    if (skuKey && skuKey.length >= 3) {
+      const byCode = state.products.find(p =>
+        squish(p.sku) === skuKey ||
+        (p.barcode && squish(p.barcode) === skuKey) ||
+        (p.partNumber && squish(p.partNumber) === skuKey)
+      );
+      if (byCode) match = byCode.id;
+    }
     const n = norm(it.name);
-    if (n) {
+    if (!match && n) {
       const sq = squish(it.name);
       const exact = state.products.find(p => norm(p.name) === n) || state.products.find(p => squish(p.name) === sq);
       const partial = exact || state.products.find(p => norm(p.name).indexOf(n) >= 0 || n.indexOf(norm(p.name)) >= 0) || (sq.length >= 5 && state.products.find(p => { const q = squish(p.name); return q.length >= 4 && (q.indexOf(sq) >= 0 || sq.indexOf(q) >= 0); }));
       if (partial) match = partial.id;
+      else {
+        let bestId = '', bestScore = 0;
+        state.products.forEach(p => {
+          const sc = tokenScore(it.name, p.name);
+          if (sc > bestScore) { bestScore = sc; bestId = p.id; }
+        });
+        if (bestScore >= 0.6) match = bestId;
+      }
     }
     return Object.assign({}, it, { productMatch: match, category: it.category || '', sku: it.sku || '', brand: it.brand || '', barcode: it.barcode || '', costPrice: it.costPrice || 0 });
   });
@@ -1562,19 +1998,24 @@ function finishBillAnalysis(items, kind) {
   billMeta.gstin = gstinM ? gstinM[1] : '';
   const matched = dedupeBillItems(matchExistingProducts(items));
   setBillProgress(100, 'Done');
+  const rawEl = document.getElementById('bill-ocr-text');
+  if (rawEl) rawEl.textContent = billMeta.rawText || '(no raw text)';
+  const isDeduct = bill.mode === 'deduct';
   if (items.length === 0) {
-    setBillStatus(`⚠️ I read the ${kind} but couldn't confidently find any product lines.<br><span style="font-size:12px">Add them manually with ＋ Add Row — or try a sharper photo / an Excel sheet of your stock.</span>`);
+    setBillStatus(`⚠️ I read the ${kind} but couldn't confidently find any product lines.<br><span style="font-size:12px">Add them manually with ＋ Add Row — or try a sharper photo, Excel sheet, or enable AI Vision OCR in Settings.</span>`);
   } else {
     const found = matched.filter(m => m.productMatch).length;
-    setBillStatus(`✅ Found <strong>${items.length} item${items.length > 1 ? 's' : ''}</strong> — ${items.length - found} new, ${found} already in your stock. Check the list & add.`);
+    setBillStatus(isDeduct
+      ? `✅ Found <strong>${items.length} item${items.length > 1 ? 's' : ''}</strong> — ${found} matched to your stock, ${items.length - found} unmatched. Verify &amp; deduct.`
+      : `✅ Found <strong>${items.length} item${items.length > 1 ? 's' : ''}</strong> — ${items.length - found} new, ${found} already in your stock. Check the list &amp; add.`);
   }
-  if (!document.getElementById('modal-bill') || document.getElementById('modal-bill').hasAttribute('hidden')) openBillModal(matched);
-  else openBillModal(matched);
-  setTimeout(function () { const w = document.getElementById('bill-progress-wrap'); if (w) w.classList.add('hidden'); }, 900);
+  openBillModal(matched);
+  setTimeout(function () { const w = document.getElementById('modal-bill-progress-wrap'); if (w) w.classList.add('hidden'); }, 900);
 }
 
 function openBillModal(items) {
   billItems = (items && items.length) ? items : [emptyBillItem()];
+  applyBillModeUi();
   renderBillItems();
   document.getElementById('modal-bill').removeAttribute('hidden');
 }
@@ -1588,19 +2029,33 @@ let billMeta = { hasGst: false, gstin: '', rawText: '', kind: '' };
 function renderBillItems() {
   const host = document.getElementById('bill-items');
   if (!host) return;
+  const isDeduct = bill.mode === 'deduct';
+  const clamp = !!(document.getElementById('bill-deduct-clamp') && document.getElementById('bill-deduct-clamp').checked);
   host.innerHTML = '';
   billItems.forEach((it, i) => {
     const row = document.createElement('div');
     row.className = 'invoice-line bill-line-row';
     row.dataset.line = i;
+    const prod = it.productMatch ? state.products.find(p => p.id === it.productMatch) : null;
+    const curr = prod ? (prod.quantity || 0) : 0;
+    const q = num(it.qty) || 0;
+    let impactHtml = '';
+    if (isDeduct) {
+      if (!prod) impactHtml = `<div class="bill-impact warn">⚠️ Pick existing product</div>`;
+      else if (curr < q && !clamp) impactHtml = `<div class="bill-impact warn">❌ Short: have ${curr}, need ${q}</div>`;
+      else impactHtml = `<div class="bill-impact ok">${curr} → ${Math.max(0, curr - q)} left</div>`;
+    } else {
+      impactHtml = `<div class="bill-impact ok">${curr} → ${curr + q} in stock</div>`;
+    }
     const sel = document.createElement('select');
     sel.className = 'bill-match';
-    sel.innerHTML = '<option value="">✚ New product</option>' + state.products.map(p => `<option value="${p.id}" ${p.id === it.productMatch ? 'selected' : ''}>${esc(p.name)} · ${p.quantity} in stock</option>`).join('');
+    sel.innerHTML = `<option value="">${isDeduct ? '— Pick existing product —' : '✚ New product'}</option>` +
+      state.products.map(p => `<option value="${p.id}" ${p.id === it.productMatch ? 'selected' : ''}>${esc(p.name)} · ${p.quantity} in stock</option>`).join('');
     row.innerHTML = `
-      <div class="il-cell bill-namecell"><label>Item</label><input class="bill-name" type="text" value="${esc(it.name)}" placeholder="Item name"></div>
-      <div class="il-cell"><label>Exists as</label></div>
+      <div class="il-cell bill-namecell"><label>Item</label><input class="bill-name" type="text" value="${esc(it.name)}" placeholder="Item name">${impactHtml}</div>
+      <div class="il-cell"><label>${isDeduct ? 'Deduct From' : 'Exists as'}</label></div>
       <div class="il-cell"><label>Qty</label><input class="bill-qty" type="number" min="1" step="1" value="${it.qty || 1}" inputmode="numeric"></div>
-      <div class="il-cell"><label>MRP ₹</label><input class="bill-price" type="number" min="0" step="0.01" value="${it.price || 0}" inputmode="decimal"></div>
+      <div class="il-cell"><label>Rate ${esc(getCurrency())}</label><input class="bill-price" type="number" min="0" step="0.01" value="${it.price || 0}" inputmode="decimal"></div>
       <div class="il-cell bill-delcell"><label>&nbsp;</label><button type="button" class="btn btn-sm btn-danger" data-action="bill-row-remove" title="Remove">✕</button></div>`;
     row.children[1].appendChild(sel);
     host.appendChild(row);
@@ -1619,29 +2074,64 @@ function onBillItemInput(e) {
   const it = billItems[i];
   if (!it) return;
   if (t.classList.contains('bill-name')) it.name = t.value;
-  else if (t.classList.contains('bill-qty')) it.qty = num(t.value) || 1;
+  else if (t.classList.contains('bill-qty')) {
+    it.qty = num(t.value) || 0;
+    updateRowImpact(row, it);
+  }
   else if (t.classList.contains('bill-price')) it.price = num(t.value);
   else if (t.classList.contains('bill-match')) {
     it.productMatch = t.value;
     if (t.value) {
       const p = state.products.find(x => x.id === t.value);
-      if (p && p.unitPrice) {
-        it.price = p.unitPrice;
-        const priceEl = row.querySelector('.bill-price');
-        if (priceEl) priceEl.value = p.unitPrice.toFixed(2);
-        toast('Price auto-filled from ' + p.name, 'info');
+      if (p) {
+        if (!it.name.trim()) {
+          it.name = p.name;
+          const nEl = row.querySelector('.bill-name');
+          if (nEl) nEl.value = p.name;
+        }
+        if (p.unitPrice && !(it.price > 0)) {
+          it.price = p.unitPrice;
+          const priceEl = row.querySelector('.bill-price');
+          if (priceEl) priceEl.value = p.unitPrice.toFixed(2);
+        }
       }
     }
+    updateRowImpact(row, it);
   }
   updateBillSummary();
+}
+
+function updateRowImpact(row, it) {
+  const el = row.querySelector('.bill-impact');
+  if (!el) return;
+  const isDeduct = bill.mode === 'deduct';
+  const clamp = !!(document.getElementById('bill-deduct-clamp') && document.getElementById('bill-deduct-clamp').checked);
+  const prod = it.productMatch ? state.products.find(p => p.id === it.productMatch) : null;
+  const curr = prod ? (prod.quantity || 0) : 0;
+  const q = num(it.qty) || 0;
+  if (isDeduct) {
+    if (!prod) { el.className = 'bill-impact warn'; el.textContent = '⚠️ Pick existing product'; }
+    else if (curr < q && !clamp) { el.className = 'bill-impact warn'; el.textContent = `❌ Short: have ${curr}, need ${q}`; }
+    else { el.className = 'bill-impact ok'; el.textContent = `${curr} → ${Math.max(0, curr - q)} left`; }
+  } else {
+    el.className = 'bill-impact ok';
+    el.textContent = `${curr} → ${curr + q} in stock`;
+  }
 }
 
 function updateBillSummary() {
   const el = document.getElementById('bill-summary');
   if (!el) return;
-  const valid = billItems.filter(it => it.name);
+  const valid = billItems.filter(it => it.name && it.name.trim());
   const existing = valid.filter(it => it.productMatch).length;
-  el.textContent = valid.length ? `${valid.length} item${valid.length > 1 ? 's' : ''} · ${valid.length - existing} new + ${existing} existing` : 'Add items below';
+  if (bill.mode === 'deduct') {
+    const missing = valid.length - existing;
+    el.textContent = valid.length
+      ? `${valid.length} item${valid.length > 1 ? 's' : ''} to deduct · ${existing} matched${missing ? ' · ' + missing + ' unmatched' : ''}`
+      : 'Add items below';
+  } else {
+    el.textContent = valid.length ? `${valid.length} item${valid.length > 1 ? 's' : ''} · ${valid.length - existing} new + ${existing} existing` : 'Add items below';
+  }
 }
 
 function syncBillItems() {
@@ -1650,8 +2140,10 @@ function syncBillItems() {
     const it = billItems[i];
     if (!it) return;
     it.name = row.querySelector('.bill-name').value;
-    it.qty = num(row.querySelector('.bill-qty').value) || 1;
+    it.qty = num(row.querySelector('.bill-qty').value) || 0;
     it.price = num(row.querySelector('.bill-price').value);
+    const sel = row.querySelector('.bill-match');
+    if (sel) it.productMatch = sel.value;
   });
 }
 
@@ -1664,6 +2156,69 @@ function handleBillConfirm(e) {
   });
   const valid = billItems.filter(it => it.name && it.name.trim() && it.qty > 0);
   if (valid.length === 0) { toast('Add at least one item with a name and quantity', 'error'); return; }
+  const batchId = 'b-' + uid();
+
+  if (bill.mode === 'deduct') {
+    const clamp = !!(document.getElementById('bill-deduct-clamp') && document.getElementById('bill-deduct-clamp').checked);
+    const reason = (document.getElementById('bill-deduct-reason') || {}).value || 'Sale';
+    const noteExtra = ((document.getElementById('bill-deduct-note') || {}).value || '').trim();
+    const countSale = !!(document.getElementById('bill-deduct-sale') && document.getElementById('bill-deduct-sale').checked);
+
+    // Atomic validation across all lines (including duplicate product occurrences)
+    const planned = {};
+    const errors = [];
+    const resolved = [];
+    valid.forEach(it => {
+      const prod = it.productMatch ? state.products.find(p => p.id === it.productMatch) : null;
+      if (!prod) { errors.push(`"${it.name}" is not linked to a stock product`); return; }
+      const used = planned[prod.id] || 0;
+      const avail = (prod.quantity || 0) - used;
+      if (avail < it.qty) {
+        if (clamp) {
+          const take = Math.max(0, avail);
+          if (take > 0) { planned[prod.id] = used + take; resolved.push({ prod, qty: take, price: it.price || prod.unitPrice || 0 }); }
+        } else {
+          errors.push(`${prod.name}: available ${avail}, bill asks ${it.qty}`);
+        }
+      } else {
+        planned[prod.id] = used + it.qty;
+        resolved.push({ prod, qty: it.qty, price: it.price || prod.unitPrice || 0 });
+      }
+    });
+    if (errors.length) {
+      toast('❌ Cannot deduct: ' + errors[0], 'error');
+      renderBillItems();
+      return;
+    }
+    if (!resolved.length) { toast('Nothing available to deduct (stock already 0)', 'error'); return; }
+
+    const txIds = [];
+    let totalSaleAmt = 0;
+    resolved.forEach(({ prod, qty, price }) => {
+      const rNote = noteExtra ? `${reason} · ${noteExtra}` : `${reason} · From bill${billMeta.kind ? ' (' + billMeta.kind + ')' : ''}`;
+      const res = deductStockEntry({ productId: prod.id, quantity: qty, serialNumbers: [], reason: rNote, source: 'bill', batchId });
+      if (res && res.ok) {
+        txIds.push(res.txId);
+        if (countSale) {
+          if (!state.manualSales) state.manualSales = [];
+          const amt = qty * (price || prod.unitPrice || 0);
+          totalSaleAmt += amt;
+          state.manualSales.unshift({ id: uid(), productId: prod.id, productName: prod.name, qty, amount: amt, date: new Date().toISOString(), note: rNote });
+        }
+      }
+    });
+    if (countSale) saveState();
+    closeBillModal();
+    setPage('transactions');
+    txIds.forEach(id => markJustAdded(id));
+    showSuccess(
+      `✅ ${resolved.length} Item${resolved.length > 1 ? 's' : ''} Deducted!`,
+      `${reason}${countSale ? ' · ' + fmtMoney(totalSaleAmt) + ' added to Today\'s Sales' : ''}`,
+      'transactions'
+    );
+    return;
+  }
+
   let txIds = [];
   valid.forEach(it => {
     const res = addStockEntry({
@@ -1672,6 +2227,7 @@ function handleBillConfirm(e) {
       sku: it.sku, category: it.category, brand: it.brand, barcode: it.barcode,
       unitPrice: it.price, costPrice: it.costPrice, quantity: it.qty,
       source: 'bill', note: 'From bill' + (billMeta.kind ? ' (' + billMeta.kind + ')' : ''),
+      batchId,
     });
     if (res && res.ok) txIds.push(res.txId);
   });
@@ -1690,7 +2246,7 @@ function addBillRow() {
 }
 
 /* ---------------- stock operations ---------------- */
-function addStockEntry({ productId, name, sku, category, unitPrice, costPrice, barcode, quantity, source, note, partNumber, brand, vehicleCompatibility }) {
+function addStockEntry({ productId, name, sku, category, unitPrice, costPrice, barcode, quantity, source, note, partNumber, brand, vehicleCompatibility, batchId }) {
   const qty = num(quantity);
   if (qty <= 0) { toast('Quantity must be greater than 0', 'error'); return { ok: false }; }
   let product = null;
@@ -1701,7 +2257,7 @@ function addStockEntry({ productId, name, sku, category, unitPrice, costPrice, b
   if (!product) {
     product = {
       id: 'p-' + uid(), name: name || 'Unnamed Product', sku: sku || ('SKU-' + uid().slice(0, 6)).toUpperCase(),
-      category: category || '', unitPrice: num(unitPrice), quantity: 0, lowStockThreshold: LOW_STOCK_DEFAULT,
+      category: category || '', unitPrice: num(unitPrice), quantity: 0, lowStockThreshold: getLowStockDefault(),
       costPrice: num(costPrice) || 0, barcode: barcode || '',
       partNumber: partNumber || '', brand: brand || '', vehicleCompatibility: vehicleCompatibility || '',
       createdAt: new Date().toISOString(),
@@ -1716,12 +2272,12 @@ function addStockEntry({ productId, name, sku, category, unitPrice, costPrice, b
   if (num(costPrice)) product.costPrice = num(costPrice);
   if (barcode) product.barcode = barcode;
   const txId = uid();
-  state.transactions.unshift({ id: txId, type: 'add', productId: product.id, productName: product.name, quantity: qty, serialNumbers: [], source: source || 'manual', note: note || '', date: new Date().toISOString() });
+  state.transactions.unshift({ id: txId, batchId: batchId || '', type: 'add', productId: product.id, productName: product.name, quantity: qty, serialNumbers: [], source: source || 'manual', note: note || '', date: new Date().toISOString() });
   saveState(); render();
   return { ok: true, product, isNew, txId };
 }
 
-function deductStockEntry({ productId, quantity, serialNumbers, reason, source }) {
+function deductStockEntry({ productId, quantity, serialNumbers, reason, source, batchId }) {
   const product = state.products.find(p => p.id === productId);
   if (!product) { toast('Product not found', 'error'); return { ok: false }; }
   const qty = num(quantity);
@@ -1733,7 +2289,7 @@ function deductStockEntry({ productId, quantity, serialNumbers, reason, source }
     const s = state.serials.find(x => x.productId === productId && x.serialNumber === sn && x.status === 'in_stock');
     if (s) { s.status = 'sold'; marked.push(sn); }
   });
-  const tx = { id: uid(), type: 'deduct', productId: product.id, productName: product.name, quantity: qty, serialNumbers: marked, source: source || 'manual', note: reason || '', date: new Date().toISOString() };
+  const tx = { id: uid(), batchId: batchId || '', type: 'deduct', productId: product.id, productName: product.name, quantity: qty, serialNumbers: marked, source: source || 'manual', note: reason || '', date: new Date().toISOString() };
   state.transactions.unshift(tx);
   saveState(); render();
   return { ok: true, txId: tx.id, product };
@@ -1795,23 +2351,49 @@ function setSerialStatus(productId, serialNumber, status) {
   if (s) { s.status = status; saveState(); render(); }
 }
 
-/* ---------------- transactions ---------------- */
+/* ---------------- transactions (with 1-click Undo) ---------------- */
+function undoTransaction(txId) {
+  const target = state.transactions.find(t => t.id === txId);
+  if (!target || target.undone) return;
+  const batch = target.batchId ? state.transactions.filter(t => t.batchId === target.batchId && !t.undone) : [target];
+  const msg = batch.length > 1
+    ? `Undo all ${batch.length} items from this bill upload?`
+    : `Undo "${target.type.toUpperCase()} ${target.quantity} × ${target.productName}"?`;
+  confirmDialog(msg, function () {
+    let count = 0;
+    batch.forEach(t => {
+      const p = state.products.find(x => x.id === t.productId);
+      if (p) {
+        if (t.type === 'add') p.quantity = Math.max(0, (p.quantity || 0) - num(t.quantity));
+        else if (t.type === 'deduct') p.quantity = (p.quantity || 0) + num(t.quantity);
+      }
+      t.undone = true;
+      count++;
+    });
+    saveState();
+    render();
+    toast(`↩️ Reverted ${count} stock movement${count > 1 ? 's' : ''}`, 'success');
+  });
+}
+
 function renderTransactions() {
   let html = `<div class="card table-wrap"><table class="data">`;
-  html += `<thead><tr><th>Date</th><th>Type</th><th>Product</th><th>Quantity</th><th>Source</th><th>Note</th></tr></thead><tbody>`;
+  html += `<thead><tr><th>Date</th><th>Type</th><th>Product</th><th>Quantity</th><th>Source</th><th>Note</th><th style="text-align:right">Undo</th></tr></thead><tbody>`;
   if (state.transactions.length === 0) {
-    html += `<tr><td colspan="6"><div class="empty">No transactions yet.</div></td></tr>`;
+    html += `<tr><td colspan="7"><div class="empty">No transactions yet.</div></td></tr>`;
   }
   state.transactions.forEach(t => {
     const isNew = justAddedIds.has(t.id);
     const badge = t.type === 'add' ? '<span class="badge badge-add">ADD</span>' : t.type === 'return' ? '<span class="badge badge-return">RETURN</span>' : '<span class="badge badge-deduct">DEDUCT</span>';
-    html += `<tr class="${isNew ? 'tx-new' : ''}">
+    const canUndo = !t.undone && (t.type === 'add' || t.type === 'deduct');
+    html += `<tr class="${isNew ? 'tx-new' : ''}" style="${t.undone ? 'opacity:0.55' : ''}">
       <td style="white-space:nowrap">${fmtDate(t.date)}</td>
       <td>${badge}</td>
       <td>${esc(t.productName)}</td>
       <td><span class="strong">${t.quantity}</span></td>
       <td>${esc(t.source)}</td>
       <td>${esc(t.note || '—')}</td>
+      <td style="text-align:right">${canUndo ? `<button class="btn btn-sm" data-action="tx-undo" data-id="${t.id}">↩️ Undo</button>` : (t.undone ? '<span class="muted" style="font-size:12px">Undone</span>' : '—')}</td>
     </tr>`;
   });
   html += `</tbody></table></div>`;
@@ -1820,8 +2402,39 @@ function renderTransactions() {
   return html;
 }
 
-/* ---------------- deduct page ---------------- */
+/* ---------------- deduct page (Manual + Bill Upload) ---------------- */
 function renderDeduct() {
+  let html = `<div class="tabs">
+    <button class="tab ${deductTab === 'manual' ? 'active' : ''}" data-action="deduct-tab" data-tab="manual">✏️ Manual Deduct</button>
+    <button class="tab ${deductTab === 'bill' ? 'active' : ''}" data-action="deduct-tab" data-tab="bill">📄 Bill / Sheet Upload (AI)</button>
+  </div>`;
+
+  if (deductTab === 'bill') {
+    html += `<div class="card" style="max-width:640px">
+      <h3>➖ Deduct Stock from ANY Sales / Dispatch Bill 📄</h3>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px">
+        <div class="muted" style="font-size:13px"><strong style="color:var(--text)">Step 1 —</strong> Upload a sales bill photo, receipt, dispatch PDF, or Excel / CSV sheet</div>
+        <div class="muted" style="font-size:13px"><strong style="color:var(--text)">Step 2 —</strong> Every item &amp; quantity is read automatically and linked to your current stock</div>
+        <div class="muted" style="font-size:13px"><strong style="color:var(--text)">Step 3 —</strong> Check stock balances &amp; tap <strong>➖ Deduct All from Stock</strong></div>
+      </div>
+      <div class="dropzone" id="deduct-bill-dropzone" data-action="bill-dropzone" data-mode="deduct">
+        <div class="dz-icon">🧾</div>
+        <div><strong>Tap to upload</strong> or drop a sales / dispatch bill here</div>
+        <div class="muted" style="font-size:12px;margin-top:6px">📷 Photo / Receipt · 📑 PDF · 📊 Excel (.xlsx) · 📄 CSV — blocks negative stock safely</div>
+      </div>
+      <input type="file" id="deduct-bill-file" accept="image/*,.pdf,.csv,.xlsx,.xls,.tsv,.txt" style="display:none" onchange="billFileSelected(this, 'deduct')">
+      <input type="file" id="deduct-bill-camera" accept="image/*" capture="environment" style="display:none" onchange="billFileSelected(this, 'deduct')">
+      <div class="bill-sample-bar">
+        <button type="button" class="btn btn-sm" data-action="bill-camera" data-mode="deduct">📷 Take Photo</button>
+        <button type="button" class="btn btn-sm" data-action="bill-sample" data-mode="deduct">✨ Try Sample Sales Bill</button>
+        <button type="button" class="btn btn-sm" data-action="nav-settings">🤖 AI Vision OCR Settings</button>
+      </div>
+    </div>`;
+    $('page').innerHTML = html;
+    setTopbarActions('');
+    return html;
+  }
+
   const product = state.products.find(p => p.id === deductProductId) || null;
   const serials = product ? state.serials.filter(s => s.productId === product.id && s.status === 'in_stock') : [];
   let checklist = '';
@@ -1830,7 +2443,7 @@ function renderDeduct() {
       ${serials.map(s => `<label style="display:flex;gap:8px;align-items:center;padding:5px 0;font-weight:400"><input type="checkbox" class="serial-check" data-serial="${s.serialNumber}" value="${s.serialNumber}"> <span class="mono">${esc(s.serialNumber)}</span></label>`).join('')}
     </div></div>`;
   }
-  $('page').innerHTML = `<form id="deduct-form" class="card" style="max-width:560px" novalidate>
+  html += `<form id="deduct-form" class="card" style="max-width:560px" novalidate>
     <h3>➖ Removing stock? (sale, damage, return…)</h3>
     <div class="field">
       <label>Step 1 · Product *</label>
@@ -1858,7 +2471,7 @@ function renderDeduct() {
         <option value="Transfer">Transfer to another shop</option>
         <option value="Other">Other</option>
       </select>
-      <p class="hint">For billing customers use 🧾 Bills instead — invoices deduct stock automatically</p>
+      <p class="hint">Tip: Have a printed/photo sales bill? Switch to the <strong>📄 Bill / Sheet Upload</strong> tab above!</p>
     </div>
     <div class="field"><label>Note (optional)</label><input id="deduct-note" type="text" placeholder="e.g. Sold to Ramesh"></div>
     <div class="field" style="grid-column:1/-1">
@@ -1866,16 +2479,17 @@ function renderDeduct() {
       <p class="hint">Direct sale (bina bill ke) — stock katega aur amount aaj ki sale me jud jayega</p>
     </div>
     <div class="field" id="deduct-sale-amt-wrap" hidden>
-      <label>Sale Amount ₹</label>
+      <label>Sale Amount ${esc(getCurrency())}</label>
       <input id="deduct-sale-amount" type="number" min="0" step="0.01" value="0" inputmode="decimal">
       <p class="hint">Customer ne jitna paisa diya (0 chhodoge to product ka rate use hoga)</p>
     </div>
     <button type="submit" class="btn btn-danger btn-lg">➖ Deduct from Stock</button>
   </form>`;
+  $('page').innerHTML = html;
   setTopbarActions('');
   renderDeductProducts();
   ensureProductDatalist();
-  return $('page').innerHTML;
+  return html;
 }
 
 function renderDeductProducts() {
@@ -3405,6 +4019,7 @@ function handleAction(e) {
     case 'nav-serials': setPage('serials'); return;
     case 'nav-transactions': setPage('transactions'); return;
     case 'nav-sync': setPage('sync'); return;
+    case 'nav-settings': setPage('settings'); return;
     case 'nav-more': setPage('more'); return;
     case 'open-quick': openQuickSheet(); return;
     case 'close-quick': closeQuickSheet(); return;
@@ -3413,6 +4028,25 @@ function handleAction(e) {
     case 'pay-quick': partyTab = 'payments'; setPage('parties'); return;
     case 'login-google': loginGoogle(); return;
     case 'gate-verify': gateVerify(); return;
+    case 'gate-skip': hideLoginGate(); toast('Running in Local Mode — data is saved on this device', 'info'); return;
+    case 'stock-step': quickStepStock(el.dataset.id, parseInt(el.dataset.delta, 10) || 0); return;
+    case 'stock-export-csv': exportStockCsv(); return;
+    case 'stock-export-xlsx': exportStockExcel(); return;
+    case 'stock-template': downloadCsvTemplate(); return;
+    case 'goto-add-bill': addTab = 'bill'; setPage('add'); return;
+    case 'goto-deduct-bill': deductTab = 'bill'; setPage('deduct'); return;
+    case 'deduct-tab': deductTab = el.dataset.tab; renderDeduct(); return;
+    case 'bill-set-mode': setBillMode(el.dataset.mode); return;
+    case 'bill-camera': {
+      const m = el.dataset.mode || 'add';
+      const inp = document.getElementById(m === 'deduct' ? 'deduct-bill-camera' : 'bill-camera');
+      if (inp) inp.click();
+      return;
+    }
+    case 'bill-sample': runSampleBillTest(el.dataset.mode || 'add'); return;
+    case 'tx-undo': undoTransaction(el.dataset.id); return;
+    case 'backup-export': exportFullBackup(); return;
+    case 'backup-import': { const inp = document.getElementById('backup-import-file'); if (inp) inp.click(); return; }
     case 'nav-cancel': closeBillModal(); closeProductModal(); closeInvoiceModal(); closePurchaseModal(); closePartyModal(); closeReturnModal(); closeBillFormatModal(); return;
     case 'party-tab': partyTab = el.dataset.tab; renderParties(); return;
     case 'party-add': openPartyModal(null, el.dataset.type); return;
@@ -3475,7 +4109,12 @@ function handleAction(e) {
     }
     case 'purchase-line-remove': { const row = el.closest('.purchase-line-row'); if (row) { const idx = parseInt(row.dataset.line); if (!isNaN(idx)) purchaseLines.splice(idx, 1); if (purchaseLines.length === 0) purchaseLines.push({ productId: '', qty: 1, unitCost: 0 }); renderPurchaseLines(); computePurchaseTotals(); } return; }
     case 'add-tab': addTab = el.dataset.tab; renderAddStock(); return;
-    case 'bill-dropzone': document.getElementById('bill-file').click(); return;
+    case 'bill-dropzone': {
+      const m = el.dataset.mode || 'add';
+      const inp = document.getElementById(m === 'deduct' ? 'deduct-bill-file' : 'bill-file');
+      if (inp) inp.click();
+      return;
+    }
     case 'bill-add': handleBillConfirm(); return;
     case 'bill-add-row': addBillRow(); return;
     case 'bill-row-remove': { const row = el.closest('.bill-line-row'); if (row) { const idx = parseInt(row.dataset.line); if (!isNaN(idx)) billItems.splice(idx, 1); if (billItems.length === 0) billItems.push(emptyBillItem()); renderBillItems(); } return; }
@@ -3509,6 +4148,7 @@ function handleSubmit(e) {
   if (form.id === 'party-form') { e.preventDefault(); handlePartySave(e); return; }
   if (form.id === 'manual-add-form') { e.preventDefault(); handleManualAdd(e); return; }
   if (form.id === 'deduct-form') { e.preventDefault(); handleDeduct(e); return; }
+  if (form.id === 'settings-form') { e.preventDefault(); handleSettingsSave(e); return; }
 }
 
 function handleManualAdd(e) {
@@ -3686,13 +4326,109 @@ function onCloudUpdate(ts, data) {
   toast('☁️ Updated from another device');
 }
 
+/* ---------------- settings, AI Vision OCR & backups ---------------- */
+function renderSettings() {
+  const ai = loadAiConfig();
+  const cur = getCurrency();
+  const lowDef = getLowStockDefault();
+  const html = `<form id="settings-form" class="card" style="max-width:640px">
+    <h3>⚙️ General Preferences</h3>
+    <div class="form-grid">
+      <div class="field">
+        <label>Currency Symbol</label>
+        <input id="set-currency" type="text" maxlength="5" value="${esc(cur)}" placeholder="₹, $, €, £">
+        <p class="hint">Used across stock prices, invoices &amp; reports</p>
+      </div>
+      <div class="field">
+        <label>Default Low-Stock Alert Threshold</label>
+        <input id="set-low-default" type="number" min="0" step="1" value="${lowDef}">
+        <p class="hint">Applied to newly created products</p>
+      </div>
+    </div>
+
+    <h3 style="margin-top:16px">🤖 Bill Recognition &amp; AI Vision OCR (Optional)</h3>
+    <p class="hint" style="margin:-6px 0 12px">Built-in offline OCR (Tesseract.js + 2D table parser) works free out of the box for printed bills, receipts, PDFs &amp; Excel. Optionally add a Gemini or OpenAI API key below for near-100% accuracy on handwritten or faded bills (key stays privately in this browser only).</p>
+    <div class="form-grid">
+      <div class="field">
+        <label>OCR Engine</label>
+        <select id="set-ai-provider">
+          <option value="none" ${ai.provider === 'none' ? 'selected' : ''}>Built-in Local OCR (Free, No Key)</option>
+          <option value="gemini" ${ai.provider === 'gemini' ? 'selected' : ''}>Google Gemini Vision + Local Fallback</option>
+          <option value="openai" ${ai.provider === 'openai' ? 'selected' : ''}>OpenAI Vision + Local Fallback</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Model (optional)</label>
+        <input id="set-ai-model" type="text" value="${esc(ai.model)}" placeholder="gemini-2.5-flash or gpt-4o-mini">
+      </div>
+      <div class="field span-2">
+        <label>API Key (stored locally on this device only)</label>
+        <input id="set-ai-key" type="password" value="${esc(ai.apiKey)}" placeholder="Paste API key if using Gemini or OpenAI Vision">
+      </div>
+    </div>
+    <button type="submit" class="btn btn-primary">💾 Save Settings</button>
+  </form>
+
+  <div class="card" style="max-width:640px;margin-top:16px">
+    <h3>💾 Backup &amp; Restore</h3>
+    <p class="hint" style="margin:-6px 0 12px">Download a full JSON backup of all products, bills, khata &amp; transactions, or restore from a saved backup file anytime.</p>
+    <div class="row-actions">
+      <button type="button" class="btn btn-primary" data-action="backup-export">⬇ Download Full Backup (.json)</button>
+      <button type="button" class="btn" data-action="backup-import">⬆ Restore Backup (.json)</button>
+      <input type="file" id="backup-import-file" accept=".json,application/json" style="display:none" onchange="importFullBackup(this)">
+    </div>
+  </div>`;
+  $('page').innerHTML = html;
+  setTopbarActions('');
+  return html;
+}
+
+function handleSettingsSave(e) {
+  e.preventDefault();
+  const cur = (document.getElementById('set-currency').value || '₹').trim() || '₹';
+  const lowDef = Math.max(0, Math.round(num(document.getElementById('set-low-default').value)));
+  state.settings = Object.assign({}, state.settings || {}, { currency: cur, lowStockDefault: lowDef });
+  saveAiConfig({
+    provider: document.getElementById('set-ai-provider').value || 'none',
+    model: document.getElementById('set-ai-model').value.trim(),
+    apiKey: document.getElementById('set-ai-key').value.trim(),
+  });
+  saveState();
+  render();
+  toast('✅ Settings saved', 'success');
+}
+
+function exportFullBackup() {
+  const payload = JSON.stringify(state, null, 2);
+  downloadBlob(payload, 'stockflow_backup_' + new Date().toISOString().slice(0, 10) + '.json', 'application/json');
+  toast('✅ Full backup downloaded', 'success');
+}
+
+async function importFullBackup(input) {
+  const f = input.files && input.files[0];
+  input.value = '';
+  if (!f) return;
+  try {
+    const data = JSON.parse(await f.text());
+    if (!data || !Array.isArray(data.products)) throw new Error('Invalid StockFlow backup file');
+    confirmDialog(`Restore backup with ${data.products.length} products? This replaces current local data.`, function () {
+      localStorage.setItem(DB_KEY, JSON.stringify(data));
+      loadState();
+      render();
+      toast('✅ Backup restored (' + state.products.length + ' products)', 'success');
+    });
+  } catch (err) {
+    toast('❌ Restore failed: ' + (err.message || 'bad JSON'), 'error');
+  }
+}
+
 /* ---------------- login gate ---------------- */
 function loginGateHtml() {
   return `<div style="min-height:100vh;background:linear-gradient(160deg,#0f172a 0%,#1e1b4b 100%);display:flex;align-items:center;justify-content:center;padding:20px">
     <div class="card" style="max-width:420px;width:100%;text-align:center;padding:34px 26px">
       <div style="font-size:40px;line-height:1">📦</div>
       <h2 style="margin:10px 0 4px;font-size:22px">StockFlow</h2>
-      <p class="muted" style="margin:0 0 22px">Your shop's inventory, bills & khata — saved to your cloud account.</p>
+      <p class="muted" style="margin:0 0 22px">Your shop's inventory, bills &amp; khata — works offline or synced to your cloud account.</p>
       <button class="btn g-btn" data-action="login-google" style="width:100%;padding:12px;font-size:15px">Continue with Google</button>
       <div class="g-divider">or sign in with an email code</div>
       <form id="gate-email-form" autocomplete="email" style="display:flex;gap:8px">
@@ -3700,6 +4436,7 @@ function loginGateHtml() {
         <button type="submit" class="btn">Send code</button>
       </form>
       <div id="gate-status" style="margin-top:14px;font-size:13px;color:var(--muted);min-height:18px"></div>
+      <button type="button" class="btn" data-action="gate-skip" style="width:100%;margin-top:10px">Continue Offline (No Sign-in Needed)</button>
     </div>
   </div>`;
 }
@@ -3881,30 +4618,33 @@ function afterCloudLogin(silent) {
 }
 
 function bootApp() {
-  if (!(window.CloudSync && CloudSync.isAvailable())) {
-    updateCloudBadge({ ok: false, reason: 'signed-out' });
-    return;
-  }
-  showLoginGate();
-  CloudSync.getSession().then(function (s) {
+  // Never lock users out behind a login wall: open immediately in Local Mode and
+  // silently attach Cloud Sync in the background if a valid Supabase session exists.
+  hideLoginGate();
+  updateCloudBadge({ ok: false, reason: 'signed-out' });
+  if (!(window.CloudSync && CloudSync.isAvailable())) return;
+
+  withTimeout(CloudSync.getSession(), 5000).then(function (s) {
     if (s && s.user) {
-      afterCloudLogin(true).then(function () { hideLoginGate(); });
+      afterCloudLogin(true);
     } else {
       cloudSessionEmail = null;
       updateCloudBadge({ ok: false, reason: 'signed-out' });
     }
+  }).catch(function () {
+    cloudSessionEmail = null;
+    updateCloudBadge({ ok: false, reason: 'signed-out' });
   });
+
   CloudSync.onAuth(function () {
-    CloudSync.getSession().then(function (s) {
+    withTimeout(CloudSync.getSession(), 5000).then(function (s) {
       if (s && s.user) {
-        afterCloudLogin(true).then(function () { hideLoginGate(); setPage('dashboard'); });
+        afterCloudLogin(true).then(function () { hideLoginGate(); });
       } else {
         cloudSessionEmail = null;
-        setPage('dashboard');
         updateCloudBadge({ ok: false, reason: 'signed-out' });
-        showLoginGate();
       }
-    });
+    }).catch(function () {});
   });
 }
 
@@ -3914,6 +4654,24 @@ let addTab = 'manual';
 document.addEventListener('click', handleAction);
 document.addEventListener('change', handleChange);
 document.addEventListener('submit', handleSubmit);
+
+// Support real drag-and-drop onto Add Stock & Deduct Stock bill dropzones
+document.addEventListener('dragover', function (e) {
+  const dz = e.target && e.target.closest && e.target.closest('.dropzone');
+  if (dz) { e.preventDefault(); dz.style.borderColor = 'var(--primary)'; }
+});
+document.addEventListener('dragleave', function (e) {
+  const dz = e.target && e.target.closest && e.target.closest('.dropzone');
+  if (dz) dz.style.borderColor = '';
+});
+document.addEventListener('drop', function (e) {
+  const dz = e.target && e.target.closest && e.target.closest('.dropzone');
+  if (!dz) return;
+  e.preventDefault();
+  dz.style.borderColor = '';
+  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f) runBillAnalysis(f, dz.dataset.mode || 'add');
+});
 
 // close quick-create sheet by tapping outside the sheet
 document.getElementById('quick-sheet').addEventListener('click', function (e) {

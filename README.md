@@ -35,14 +35,18 @@ The app loads the Tesseract.js OCR engine from a CDN, so an internet connection 
 - **Today's Sales** and **This Month's Sales** computed from invoices (cancelled invoices excluded).
 
 ### Stock / Inventory Management
-- Searchable product list (name / SKU / category / **part number / brand / vehicle compatibility**) with status badges (In Stock / Low / Out) and edit/delete.
-- Products support automobile-shop fields: **OEM/company part number**, **brand** (Bosch, MRF, Castrol, Exide…) and **vehicle compatibility**.
+- **Quantity-organized Stock table**: sort by **Quantity (Low → High / High → Low)**, **SKU / Serial**, **Name**, or **Stock Value**; filter by **Status** (`Low`, `Out`, `In Stock`) & **Category**; inline **`−` / `+` quick adjusters**; one-click **CSV / Excel Export** and **CSV Template download**.
+- Searchable product list (name / SKU / category / **part number / brand / vehicle compatibility**) with status badges and edit/delete.
 - **Add Stock** — two ways:
   - ✏️ **Manual**: pick existing product or create a new one, enter quantity.
-  - 📄 **Bill Upload (AI OCR)**: upload a bill/invoice image → Tesseract OCR → parsed product name + quantity (user reviews & confirms before adding).
-- **Deduct Stock** — deduct quantity for reasons (Sale, Return, Damage, Loss, Transfer, Other); blocks deductions above available stock; optional specific serial-number deduction.
+  - 📄 **Bill / Sheet Upload (AI OCR)**: upload any purchase bill photo, thermal receipt, PDF, Excel, or CSV → auto-extracts products & quantities → review/edit side-by-side with bill preview → **Add All to Stock** (includes 1-click *Try Sample Purchase Bill*).
+- **Deduct Stock** — two ways:
+  - ✏️ **Manual**: deduct quantity for reasons (Sale, Return, Damage, Loss, Transfer, Other); blocks deductions above available stock; optional specific serial-number deduction.
+  - 📄 **Bill / Sheet Upload (AI OCR)**: upload any sales/dispatch bill photo, receipt, PDF, Excel, or CSV → auto-matches existing stock, previews `Current → After` balances & shortages, optionally counts in Today's Sales → **Deduct All from Stock** (includes 1-click *Try Sample Sales Bill*).
+- **Optional AI Vision Boost & Settings**: Configure currency symbol (`₹`, `$`, `€`, `£`), default low-stock threshold, optional Google Gemini / OpenAI Vision API key (stored privately in your browser) for messy handwritten bills, and full JSON Backup & Restore.
 - **Serial Numbers** — add serial numbers and track status (in stock / sold / damaged / returned).
-- **Transactions** — full history of every add/deduct with source (manual / bill / invoice) and note.
+- **Transactions & 1-Click Undo** — full history of every add/deduct with source (manual / bill / invoice) and **↩️ Undo** to cleanly revert single or entire bill batches.
+- **Works Immediately Offline (No Lockout)**: Boots directly in Local Mode with optional multi-device Cloud Save in the topbar/Cloud Save tab.
 
 ### Billing / GST Invoice
 - Create GST invoices with multiple line items (product, qty, price, **GST rate 0/5/12/18/28%**, discount per line).
