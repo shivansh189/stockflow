@@ -1,0 +1,40 @@
+{
+  "name": "stockflow",
+  "version": "2.0.0",
+  "description": "Offline-first Inventory, Smart Bill OCR (Add & Deduct), QR/Barcode Scanner, GST Billing, Khata & Reorder Intelligence PWA",
+  "type": "module",
+  "private": false,
+  "homepage": "https://stockflow-eight-puce.vercel.app",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/shivansh189/stockflow.git"
+  },
+  "bugs": {
+    "url": "https://github.com/shivansh189/stockflow/issues"
+  },
+  "author": "Shivansh Sahni",
+  "license": "MIT",
+  "keywords": [
+    "inventory-management",
+    "stock-manager",
+    "bill-ocr",
+    "invoice-parser",
+    "barcode-scanner",
+    "qr-scanner",
+    "gst-billing",
+    "pwa",
+    "offline-first",
+    "khata",
+    "reorder-forecasting"
+  ],
+  "scripts": {
+    "dev": "npx serve . -l 3000",
+    "lint": "node --check core.js && node --check app.js && node --check cloud.js && node --check sw.js && node --check api/health.js && node --check api/vision.js",
+    "test": "npm run lint && node tests/stress-test.mjs",
+    "test:stress": "node tests/stress-test.mjs",
+    "deploy": "vercel deploy --prod --yes"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

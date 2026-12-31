@@ -1893,8 +1893,9 @@ function mapSheetRows(rows) {
    Reads rows of positioned words like a human looks at a bill:
    names on the left, qty in the middle, amount on the right. */
 
-const BILL_SKIP_RE = /\b(gst\s*invoice|tax\s*invoice|invoice|bill\s*no|date|gstin|phone|mobile|tel|address|thank|subtotal|sub\s*total|cgst|sgst|igst|utgst|gst|grand\s*total|total|round\s*off|amount\s*in\s*words|declared|assertion|novelty|hereby|subject|cashier|salesman|customer|bill\s*to|ship\s*to|delivery\s*note|delivery\s*charge|shipping|packing|service\s*charge|order\s*no|p\.?o\.?\s*no|hsn|sac|discount|refund|paid|balance|due|credit|debit|previous\s*balance|carried|page|scanned|original|supervisor|manager|proprietor|verified|checked|goods\s*once|terms|description|taxable|freight|round|rupees?|in\s*words|e\.?&\.?o\.?e|transport|vehicle|eway|payable|tender|cash|upi|neft|imps|cheque|online|email|www|pan\s*no|state\s*code|courier|lorry|challan|dispatch|despatch|weigh|signature|authori[sz]ed|signatory|sales\s*tax|\bvat\b|\bcess\b|\btax\b)\b/i;
-const BILL_UNIT_WORDS = /^(nos?|no\.?|pcs|pieces?|units?|boxes?|packs?|quantities|ltrs?|litres?|liters?|ml|kgs?|gms?|grams?|metres?|meters?|dozen|rolls?|pkts?|bundles?|coil)$/i;
+const BILL_SKIP_RE = /\b(gst\s*invoice|tax\s*invoice|invoice|bill\s*no|date|gstin|phone|mobile|tel|address|thank|subtotal|sub\s*total|cgst|sgst|igst|utgst|gst|grand\s*total|total|round\s*off|amount\s*in\s*words|declared|assertion|novelty|hereby|subject|cashier|salesman|customer|buyer|consignee|bill\s*to|ship\s*to|delivery\s*note|delivery\s*charge|shipping|packing|service\s*charge|order\s*no|p\.?o\.?\s*no|hsn|sac|discount|refund|paid|balance|due|credit|debit|previous\s*balance|carried|page|scanned|original|supervisor|manager|proprietor|verified|checked|goods\s*once|terms|description|taxable|freight|round|rupees?|in\s*words|e\.?&\.?o\.?e|transport|vehicle|eway|payable|tender|cash|upi|neft|imps|cheque|online|visa|mastercard|change\s+due|bank\s+name|bank\s+details|ifsc|a\/?c\s*no|jurisdiction|place\s+of\s+supply|email|www|pan\s*no|state\s*code|courier|lorry|challan|dispatch|despatch|weigh|signature|authori[sz]ed|signatory|sales\s*tax|\bvat\b|\bcess\b|\btax\b)\b/i;
+const BILL_STOP_RE = /^(?:sub\s*[-]?\s*total\b|grand\s+total\b|invoice\s+total\b|net\s+(?:amount|total|payable)\b|total\b|calculation\s+summary\b|tax\s+amount\s+breakdown\b|hsn[\s\-]*summary\b|amount\s+in\s+words\b|bank\s+details\b|terms\s*(?:&|and)\s*conditions\b)/i;
+const BILL_UNIT_WORDS = /^(nos?|no\.?|pcs?|pieces?|units?|box(?:es)?|packs?|pkts?|bags?|tins?|cans?|drums?|bottles?|btl|sets?|pairs?|sheets?|strips?|cartons?|ctn|quantities|ltrs?|litres?|liters?|ml|kgs?|gms?|grams?|metres?|meters?|mtrs?|ft|feet|dozen|rolls?|bundles?|coil|coils|lengths?)$/i;
 const BILL_CURR_WORDS = /^(rs\.?|inr|₹|\$)$/i;
 const BILL_MRP_TOKEN_RE = /^(m\.?r\.?p\.?)[:.=]?$/i;
 const BILL_MRP_RE = /(?:m\.?r\.?p\.?)\s*[:=]?\s*(?:₹|rs\.?|inr|\$)?\s*([\d,]+(?:\.\d{1,2})?)/i;
@@ -2388,6 +2389,7 @@ function parseBillRows(rows) {
     allRows[ri].forEach(w => { words = words.concat(billSplitWord(w)); });
     if (words.length < 2) continue;
     const lineText = words.map(w => w.s).join(' ');
+    if (items.length > 0 && BILL_STOP_RE.test(lineText.trim())) break;
     if (BILL_SKIP_RE.test(lineText)) continue;
     let itC = cols ? parseRowByColumns(words, cols) : null;
     let itH = parseRowHeuristic(words);
@@ -2460,8 +2462,14 @@ function parseBillItems(text) {
   let pendingName = '';
   for (let idx = 0; idx < rawLines.length; idx++) {
     const raw = rawLines[idx];
+    // Skip store/branch header lines like "THE HARDWARE DEPOT #4109" or "SHOP NO. 4"
+    if (/^\s*[A-Z][A-Z\s&'.\-]{2,}#\s*\d{2,6}\s*$/.test(raw) || /^\s*(?:shop|store|branch|outlet|plot)\s*(?:no\.?|#)\s*\d+/i.test(raw)) {
+      pendingName = '';
+      continue;
+    }
     let line = raw.replace(/[|*_#]+/g, ' ').replace(/\s+/g, ' ').trim();
     if (!line || line.length < 2) { pendingName = ''; continue; }
+    if (items.length > 0 && BILL_STOP_RE.test(line)) break;
     if (BILL_SKIP_RE.test(line)) { pendingName = ''; continue; }
 
     // 2-line thermal receipt detail line ("3 bag @ 390.00   1170.00") following a product name line
@@ -4125,24 +4133,24 @@ function renderProfit() {
   return html;
 }
 
-/* ---------------- barcode scanner ---------------- */
+/* ---------------- barcode & QR scanner (Camera + Photo Upload + Smart Payload Parser) ---------------- */
 let scanCtx = 'invoice';
 let scanStream = null;
 let scanLoopId = null;
 
 const SCAN_TITLES = {
-  invoice: '📷 Scan — add item to bill',
-  add: '📷 Scan — pick stock item',
-  deduct: '📷 Scan — pick item to deduct',
-  barcode: '📷 Scan — save barcode on product',
-  return: '📷 Scan — add returned item',
+  invoice: 'Scan Barcode / QR — Add to Bill',
+  add: 'Scan Barcode / QR — Add Stock',
+  deduct: 'Scan Barcode / QR — Deduct Stock',
+  barcode: 'Scan Barcode / QR — Assign to Product',
+  return: 'Scan Barcode / QR — Sales Return',
 };
 
 function openScanModal(context) {
   scanCtx = context || 'invoice';
   document.getElementById('scan-modal-title').textContent = SCAN_TITLES[scanCtx] || SCAN_TITLES.invoice;
   document.getElementById('scan-manual').value = '';
-  document.getElementById('scan-status').textContent = 'Starting camera…';
+  document.getElementById('scan-status').textContent = 'Starting camera… (or upload a QR / barcode photo below)';
   const sm = document.getElementById('modal-scan');
   sm.style.zIndex = 90;
   sm.removeAttribute('hidden');
@@ -4154,23 +4162,41 @@ function scanStatus(msg) { const el = document.getElementById('scan-status'); if
 function startScanCamera() {
   stopScanCamera();
   const video = document.getElementById('scan-video');
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { scanStatus('❌ Camera not available — type the code below instead'); return; }
-  if (!window.BarcodeDetector) { scanStatus('ℹ️ This browser cannot auto-scan — type the code below instead'); return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { scanStatus('Camera not available — upload a QR/barcode photo or type the code below'); return; }
   navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }).then(stream => {
     scanStream = stream;
     video.srcObject = stream;
     video.setAttribute('playsinline', 'true');
     return video.play().then(() => {
-      const detector = new window.BarcodeDetector();
-      scanStatus('Scanning… hold the barcode steady');
-      scanLoopId = setInterval(() => {
-        if (!scanStream) return;
-        detector.detect(video).then(codes => {
-          if (codes && codes.length && codes[0].rawValue) onScanCode(codes[0].rawValue);
-        }).catch(() => {});
-      }, 350);
+      if (window.BarcodeDetector) {
+        const detector = new window.BarcodeDetector();
+        scanStatus('Scanning camera… hold barcode or QR steady');
+        scanLoopId = setInterval(() => {
+          if (!scanStream) return;
+          detector.detect(video).then(codes => {
+            if (codes && codes.length && codes[0].rawValue) onScanCode(codes[0].rawValue);
+          }).catch(() => {});
+        }, 350);
+      } else {
+        // Fallback: pure-JS jsQR on video frames for browsers without BarcodeDetector
+        loadScriptOnce('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js', 'jsQR', 'https://unpkg.com/jsqr@1.4.0/dist/jsQR.min.js')
+          .then(() => {
+            const c = document.createElement('canvas');
+            const ctx = c.getContext('2d', { willReadFrequently: true });
+            scanStatus('Scanning QR via camera…');
+            scanLoopId = setInterval(() => {
+              if (!scanStream || !video.videoWidth) return;
+              c.width = video.videoWidth; c.height = video.videoHeight;
+              ctx.drawImage(video, 0, 0, c.width, c.height);
+              const imgData = ctx.getImageData(0, 0, c.width, c.height);
+              const qr = window.jsQR(imgData.data, c.width, c.height);
+              if (qr && qr.data) onScanCode(qr.data);
+            }, 400);
+          })
+          .catch(() => scanStatus('Upload a QR/barcode photo or enter the SKU manually below'));
+      }
     });
-  }).catch(() => { scanStatus('❌ Camera blocked or unavailable — type the code below instead'); });
+  }).catch(() => { scanStatus('Camera unavailable — upload a QR/barcode photo or enter code below'); });
 }
 
 function stopScanCamera() {
@@ -4182,66 +4208,177 @@ function stopScanCamera() {
 
 function closeScanModal() { stopScanCamera(); document.getElementById('modal-scan').setAttribute('hidden', ''); }
 
-function findScanProduct(code) {
-  const c = String(code).trim().toLowerCase();
-  if (!c) return null;
-  return state.products.find(p => p.barcode && String(p.barcode).toLowerCase() === c)
-    || state.products.find(p => p.sku && String(p.sku).toLowerCase() === c)
-    || state.products.find(p => p.partNumber && String(p.partNumber).toLowerCase() === c)
-    || null;
+/* Extract SKU / Barcode / Serial from raw QR or barcode payloads:
+   supports plain codes ("0601388100"), JSON ({"sku":"GWS-600"}), URLs ("https://.../item/STMT72794-8?sku=..."),
+   or labeled text ("SKU: FRLS1.5SQ90", "PART: 6205-2RS1"). */
+function extractScanCode(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return { code: '', qty: 0 };
+  if (s.startsWith('{') && s.endsWith('}')) {
+    try {
+      const obj = JSON.parse(s);
+      const code = String(obj.sku || obj.barcode || obj.code || obj.partNumber || obj.part || obj.serial || obj.id || '').trim();
+      if (code) return { code, qty: num(obj.qty || obj.quantity || 0) };
+    } catch (e) {}
+  }
+  if (/^https?:\/\//i.test(s)) {
+    try {
+      const u = new URL(s);
+      const qp = u.searchParams.get('sku') || u.searchParams.get('code') || u.searchParams.get('barcode') || u.searchParams.get('part') || u.searchParams.get('serial');
+      if (qp) return { code: qp.trim(), qty: num(u.searchParams.get('qty') || 0) };
+      const segs = u.pathname.split('/').filter(Boolean);
+      if (segs.length) return { code: decodeURIComponent(segs[segs.length - 1]).trim(), qty: 0 };
+    } catch (e) {}
+  }
+  const kv = s.match(/(?:sku|code|barcode|part(?:\s*no\.?)?|p\/n|serial|sn)\s*[:=#\-]\s*([A-Za-z0-9\-_./]+)/i);
+  if (kv) return { code: kv[1].trim(), qty: 0 };
+  return { code: s, qty: 0 };
 }
 
-function onScanCode(code) {
-  const product = findScanProduct(code);
-  if (!product) { scanStatus('❌ No product matches "' + String(code).slice(0, 24) + '" — add a barcode to the product first'); return; }
+function findScanProduct(raw) {
+  const { code } = extractScanCode(raw);
+  const c = String(code || '').trim().toLowerCase();
+  if (!c) return null;
+  const flat = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const cf = flat(c);
+  const exact =
+    state.products.find(p => p.barcode && String(p.barcode).toLowerCase() === c) ||
+    state.products.find(p => p.sku && String(p.sku).toLowerCase() === c) ||
+    state.products.find(p => p.partNumber && String(p.partNumber).toLowerCase() === c);
+  if (exact) return exact;
+  // Serial number lookup (individual unit serials)
+  const sn = (state.serials || []).find(s => String(s.serialNumber || '').toLowerCase() === c || (cf.length >= 4 && flat(s.serialNumber) === cf));
+  if (sn) {
+    const bySn = state.products.find(p => p.id === sn.productId);
+    if (bySn) return bySn;
+  }
+  // Normalized hyphen/space-insensitive match
+  if (cf.length >= 4) {
+    return state.products.find(p => flat(p.barcode) === cf || flat(p.sku) === cf || flat(p.partNumber) === cf) || null;
+  }
+  return null;
+}
+
+/* Decode QR / Barcode directly from an uploaded photo (works on EVERY desktop & mobile browser!) */
+async function scanImageSelected(input) {
+  const file = input && input.files && input.files[0];
+  if (!file) return;
+  input.value = '';
+  if (window.SF && SF.validateUpload) {
+    const v = SF.validateUpload(file, 'bill');
+    if (!v.ok) { scanStatus(v.error); return; }
+  }
+  scanStatus('Decoding QR / barcode photo…');
+  try {
+    const imgUrl = URL.createObjectURL(file);
+    const img = await new Promise((res, rej) => {
+      const i = new Image();
+      i.onload = () => res(i);
+      i.onerror = () => rej(new Error('Could not read image'));
+      i.src = imgUrl;
+    });
+    URL.revokeObjectURL(imgUrl);
+
+    // 1. Try native BarcodeDetector first (handles QR + Code-128 + Code-39 + EAN-13 + UPC)
+    if (window.BarcodeDetector) {
+      try {
+        const det = new window.BarcodeDetector();
+        const hits = await det.detect(img);
+        if (hits && hits.length && hits[0].rawValue) {
+          onScanCode(hits[0].rawValue);
+          return;
+        }
+      } catch (e) {}
+    }
+
+    // 2. Fallback: pure-JS jsQR decoder (works offline/cross-browser for all QR codes!)
+    await loadScriptOnce('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js', 'jsQR', 'https://unpkg.com/jsqr@1.4.0/dist/jsQR.min.js');
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth || img.width;
+    c.height = img.naturalHeight || img.height;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    const idata = ctx.getImageData(0, 0, c.width, c.height);
+    const qr = window.jsQR(idata.data, c.width, c.height);
+    if (qr && qr.data) {
+      onScanCode(qr.data);
+      return;
+    }
+    scanStatus('No QR/barcode found in that photo — try a closer image or type the SKU below');
+  } catch (err) {
+    scanStatus('Could not decode image: ' + (err.message || 'unknown error'));
+  }
+}
+
+function onScanCode(raw) {
+  const { code, qty } = extractScanCode(raw);
+  if (!code) { scanStatus('Scanned empty code'); return; }
+  // When assigning a NEW barcode/QR to a product inside Product Modal, accept any code immediately!
+  if (scanCtx === 'barcode') {
+    stopScanCamera();
+    applyScanResult(null, code, qty);
+    return;
+  }
+  const product = findScanProduct(raw);
+  if (!product) { scanStatus('No product matches "' + code.slice(0, 30) + '" — check SKU or add product first'); return; }
   stopScanCamera();
-  scanStatus('✅ Found ' + product.name);
-  applyScanResult(product, String(code).trim());
+  scanStatus('Found ' + product.name);
+  applyScanResult(product, code, qty);
 }
 
 function scanTryManual() {
-  const code = document.getElementById('scan-manual').value.trim();
-  if (!code) { toast('Type the barcode or SKU first', 'error'); return; }
-  const product = findScanProduct(code);
-  if (!product) { toast('❌ No product matches "' + code + '". Check Stock for the right SKU.', 'error'); return; }
-  applyScanResult(product, code);
+  const raw = document.getElementById('scan-manual').value.trim();
+  if (!raw) { toast('Type or paste the barcode, QR text, or SKU first', 'error'); return; }
+  const { code, qty } = extractScanCode(raw);
+  if (scanCtx === 'barcode') {
+    applyScanResult(null, code || raw, qty);
+    return;
+  }
+  const product = findScanProduct(raw);
+  if (!product) { toast('No product matches "' + (code || raw) + '". Check Inventory for the right SKU.', 'error'); return; }
+  applyScanResult(product, code || raw, qty);
 }
 
-function applyScanResult(product, code) {
+function applyScanResult(product, code, scannedQty) {
   closeScanModal();
+  const addQty = scannedQty > 0 ? scannedQty : 1;
   switch (scanCtx) {
     case 'invoice': {
+      if (invoiceLines.length === 1 && !invoiceLines[0].productId && !(invoiceLines[0].name || '').trim()) invoiceLines.length = 0;
       const existing = invoiceLines.find(l => l.productId === product.id);
-      if (existing) { existing.qty = num(existing.qty) + 1; }
-      else { invoiceLines.push({ productId: product.id, qty: 1, unitPrice: num(product.unitPrice), gstRate: invoiceMode === 'gst' ? 18 : 0, discount: 0 }); }
+      if (existing) { existing.qty = num(existing.qty) + addQty; }
+      else { invoiceLines.push({ productId: product.id, qty: addQty, unitPrice: num(product.unitPrice), gstRate: invoiceMode === 'gst' ? 18 : 0, discount: 0 }); }
       renderInvoiceLines(); computeInvoiceTotals();
-      toast('✅ ' + product.name + ' added to the bill');
+      toast(product.name + ' added to bill', 'success');
       break;
     }
     case 'return': {
+      if (returnLines.length === 1 && !returnLines[0].productId) returnLines.length = 0;
       const existing = returnLines.find(l => l.productId === product.id);
-      if (existing) { existing.qty = num(existing.qty) + 1; }
-      else { returnLines.push({ productId: product.id, qty: 1, condition: 'resellable', refund: num(product.unitPrice) }); }
+      if (existing) { existing.qty = num(existing.qty) + addQty; }
+      else { returnLines.push({ productId: product.id, qty: addQty, condition: 'resellable', refund: num(product.unitPrice) * addQty }); }
       renderReturnLines(); computeReturnTotals();
-      toast('✅ ' + product.name + ' added to return');
+      toast(product.name + ' added to return', 'success');
       break;
     }
     case 'add': {
       manualProductId = product.id;
+      addTab = 'manual';
       if (currentPage !== 'add') setPage('add'); else render();
-      toast('✅ Picked ' + product.name + ' — enter quantity & save');
+      toast('Selected ' + product.name + ' — enter quantity & save', 'success');
       break;
     }
     case 'deduct': {
       deductProductId = product.id;
+      deductTab = 'manual';
       if (currentPage !== 'deduct') setPage('deduct'); else render();
-      toast('✅ Picked ' + product.name);
+      toast('Selected ' + product.name, 'success');
       break;
     }
     case 'barcode': {
       const el = document.getElementById('pm-barcode');
       if (el) el.value = code;
-      toast('✅ Barcode saved on ' + product.name);
+      toast('Barcode / QR "' + code + '" applied to product', 'success');
       break;
     }
   }

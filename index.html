@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=45">
+  <link rel="stylesheet" href="styles.css?v=47">
 </head>
 <body>
   <div class="app-shell">
@@ -295,12 +295,19 @@
       <div class="scan-video-wrap"><video id="scan-video" playsinline muted></video><div class="scan-frame"></div></div>
       <p class="muted" id="scan-status" style="text-align:center;font-size:13px;margin:10px 0">Starting camera…</p>
       <div class="field">
-        <label>No camera? Type the code instead</label>
+        <label>Upload a QR / Barcode photo (works without webcam)</label>
+        <div style="display:flex;gap:8px;margin-bottom:8px">
+          <label class="btn btn-sm" style="cursor:pointer">
+            Upload QR / Barcode Image
+            <input type="file" id="scan-file" accept="image/*" hidden onchange="scanImageSelected(this)">
+          </label>
+        </div>
+        <label>Or type / paste SKU, Barcode, Serial, or QR payload</label>
         <div style="display:flex;gap:8px">
-          <input id="scan-manual" type="text" placeholder="Barcode / SKU code" inputmode="numeric">
+          <input id="scan-manual" type="text" placeholder="e.g. 0601388100, SKU: STMT72794-8, or JSON QR">
           <button type="button" class="btn btn-primary" data-action="scan-try">Find</button>
         </div>
-        <p class="hint">Matches your products' barcode or SKU</p>
+        <p class="hint">Matches barcode, SKU, OEM part number, serial number, URL, or JSON QR code</p>
       </div>
     </div>
   </div>
@@ -610,8 +617,8 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="config.js?v=2"></script>
   <script src="cloud.js?v=4"></script>
-  <script src="core.js?v=46"></script>
-  <script src="app.js?v=46"></script>
+  <script src="core.js?v=47"></script>
+  <script src="app.js?v=47"></script>
   <script>
     try {
       if ('serviceWorker' in navigator && location.protocol !== 'file:') {
