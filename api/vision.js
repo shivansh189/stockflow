@@ -24,10 +24,11 @@ function checkRateLimit(ip) {
 }
 
 const BASE_PROMPT =
-  'You are an expert invoice, receipt, and handwritten bill extractor. ' +
-  'Extract EVERY purchased or sold product line item from this document — including cursive handwriting, mixed Hindi/English bills, faded thermal receipts, or complex multi-column GST PDFs. ' +
-  'Do NOT include subtotals, grand totals, CGST/SGST/IGST/tax rows, HSN tax breakdowns, shipping, freight, round-off, discounts, bank details, or invoice headers. ' +
-  'Return ONLY a JSON array of objects with keys: "sku" (string or ""), "name" (string, clean product name), "qty" (positive number), "price" (unit price number or 0).';
+  'You are an expert retail, wholesale & hardware bill extractor. ' +
+  'Extract EVERY purchased or sold product line item from ALL pages of this document — including cursive handwritten bills, Hinglish/Hindi-English bills, Devanagari numerals, faded thermal receipts, and complex multi-column GST PDFs. ' +
+  'SELF-CHECK MATH: if quantity, unit rate, and line total appear, verify qty * rate ≈ line total (accounting for discount/GST) and ALWAYS put the PER-UNIT price in "price" (never the line total when qty > 1). Convert "dozen"/"darjan" to 12 units if priced per piece. ' +
+  'NEVER include subtotals, grand totals, CGST/SGST/IGST/tax rows, HSN tax summaries, shipping, freight, round-off, discounts, bank details, or invoice headers. ' +
+  'Return ONLY a JSON array of objects with keys: "sku" (string or ""), "name" (string, clean product name), "qty" (positive number), "price" (per-unit price number or 0), "total" (line total number or 0).';
 
 export default async function handler(req, res) {
   const started = Date.now();
@@ -78,22 +79,30 @@ export default async function handler(req, res) {
   try {
     let rawText = '';
     if (provider === 'gemini') {
-      const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-      const resp = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(geminiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: ctrl.signal,
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mime, data: fileBase64 } }] }],
-            generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
-          }),
+      const models = Array.from(new Set([process.env.GEMINI_MODEL || 'gemini-2.5-flash', 'gemini-2.5-flash', 'gemini-2.0-flash']));
+      let lastErr = null;
+      for (const model of models) {
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: ctrl.signal,
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mime, data: fileBase64 } }] }],
+              generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
+            }),
+          }
+        );
+        if (resp.ok) {
+          const j = await resp.json();
+          rawText = j?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+          if (rawText) break;
+        } else {
+          lastErr = new Error(`Gemini upstream ${resp.status} (${model})`);
         }
-      );
-      if (!resp.ok) throw new Error(`Gemini upstream ${resp.status}`);
-      const j = await resp.json();
-      rawText = j?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      }
+      if (!rawText && lastErr) throw lastErr;
     } else {
       const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
       const resp = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -119,12 +128,18 @@ export default async function handler(req, res) {
     if (!Array.isArray(parsed)) throw new Error('Invalid AI JSON structure');
 
     const items = parsed
-      .map((it) => ({
-        sku: String(it?.sku || '').trim().slice(0, 60),
-        name: String(it?.name || '').trim().slice(0, 120),
-        qty: Math.min(Math.max(Number(it?.qty) || 0, 0), 100000),
-        price: Math.min(Math.max(Number(it?.price) || 0, 0), 10000000),
-      }))
+      .map((it) => {
+        const qty = Math.min(Math.max(Number(it?.qty) || 0, 0), 100000);
+        let price = Math.min(Math.max(Number(it?.price ?? it?.rate ?? it?.unitPrice) || 0, 0), 10000000);
+        const total = Math.min(Math.max(Number(it?.total ?? it?.amount) || 0, 0), 100000000);
+        if (qty > 1 && price === 0 && total > 0) price = Math.round((total / qty) * 100) / 100;
+        return {
+          sku: String(it?.sku || '').trim().slice(0, 60),
+          name: String(it?.name || '').trim().slice(0, 120),
+          qty,
+          price,
+        };
+      })
       .filter((it) => it.name && it.qty > 0);
 
     console.log(JSON.stringify({ level: 'info', event: 'vision_ok', provider, mime, items: items.length, ms: Date.now() - started }));

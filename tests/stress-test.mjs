@@ -391,6 +391,149 @@ assert.deepEqual(
 );
 console.log('[PASS] 10. WhatsApp / Quick Text Order Parser (3/3 items parsed with qty & @price and auto-matched to SKUs!)');
 
+// =========================================================================
+// 11. ZERO FALSE-POSITIVE FILTERING (REAL PRODUCTS CONTAINING "GST", "TOTAL",
+//     "ROUND", "PACKING", "BALANCE", "MOBILE", "ONLINE" MUST NEVER BE DELETED!)
+// =========================================================================
+const trickyProductBill = [
+  'SHARMA TOOLS & SPARES',
+  'Invoice No: STS/991   Date: 31-12-2026',
+  '1   Bosch GST 650 Jigsaw               2 Pcs    5400.00   10800.00',
+  '2   Round Head Brass Screw M6         10 Box     120.00    1200.00',
+  '3   Packing Tape 2 inch Brown         24 Nos      45.00    1080.00',
+  '4   Total Quartz 9000 Engine Oil 4L    4 Can    1850.00    7400.00',
+  '5   Wheel Balance Weight 50g          15 Pkt      85.00    1275.00',
+  '6   Mobile Holder Bike Mount           6 Pcs     290.00    1740.00',
+  '7   Online UPS 1KVA APC                2 Nos    7200.00   14400.00',
+  'Sub Total                                                 37895.00',
+  'CGST (9%)                                                  3410.55',
+  'SGST (9%)                                                  3410.55',
+  'GST (18%)                                                  6821.10',
+  'Round Off                                                    -0.10',
+  'Grand Total                                               44716.00',
+].join('\n');
+const trickyItems = sandbox.parseBillItems(trickyProductBill).filter(it => !vm.runInContext('BILL_SKIP_RE', sandbox).test(it.name));
+assert.equal(trickyItems.length, 7, `All 7 tricky hardware products MUST survive! Got: ${JSON.stringify(trickyItems)}`);
+assert.deepEqual(Array.from(trickyItems.map(i => i.qty)), [2, 10, 24, 4, 15, 6, 2]);
+console.log('[PASS] 11. Zero False-Positive Survival (Bosch GST 650, Round Head Screw, Packing Tape, Total Quartz Oil, Wheel Balance Weight, Mobile Holder, Online UPS: 7/7 KEPT, 6/6 tax/footer DROPPED!)');
+
+// =========================================================================
+// 12. OCR DIGIT-CONFUSION REPAIR + TRADE DISCOUNT + GST MATH + EUROPEAN DECIMALS
+// =========================================================================
+const noisyOcrBoxes = [
+  // Header
+  { s: 'Sr', x0: 20, x1: 40, y0: 10, y1: 24 },
+  { s: 'Description', x0: 60, x1: 250, y0: 10, y1: 24 },
+  { s: 'Qty', x0: 300, x1: 340, y0: 10, y1: 24 },
+  { s: 'Rate', x0: 370, x1: 430, y0: 10, y1: 24 },
+  { s: 'Disc', x0: 455, x1: 495, y0: 10, y1: 24 },
+  { s: 'Taxable', x0: 520, x1: 590, y0: 10, y1: 24 },
+  { s: 'GST', x0: 615, x1: 650, y0: 10, y1: 24 },
+  { s: 'Total', x0: 680, x1: 750, y0: 10, y1: 24 },
+  // Row 1: OCR "l2" -> 12, "54O.OO" -> 540, 10% trade discount + 18% GST!
+  { s: '1', x0: 20, x1: 35, y0: 42, y1: 56 },
+  { s: 'Astral CPVC Sch80 Pipe 1-inch', x0: 60, x1: 260, y0: 42, y1: 56 },
+  { s: 'l2', x0: 305, x1: 330, y0: 42, y1: 56 },
+  { s: '54O.OO', x0: 372, x1: 430, y0: 42, y1: 56 },
+  { s: '10%', x0: 460, x1: 490, y0: 42, y1: 56 },
+  { s: '5,832.00', x0: 522, x1: 590, y0: 42, y1: 56 },
+  { s: '18%', x0: 618, x1: 648, y0: 42, y1: 56 },
+  { s: '6,881.76', x0: 682, x1: 750, y0: 42, y1: 56 },
+  // Row 2: European decimal comma + OCR "I" -> "1250.50"
+  { s: '2', x0: 20, x1: 35, y0: 76, y1: 90 },
+  { s: 'Stanley Socket Set 75pc', x0: 60, x1: 240, y0: 76, y1: 90 },
+  { s: '4', x0: 305, x1: 325, y0: 76, y1: 90 },
+  { s: 'I.250,50', x0: 372, x1: 435, y0: 76, y1: 90 },
+  { s: '0%', x0: 460, x1: 485, y0: 76, y1: 90 },
+  { s: '5.002,00', x0: 522, x1: 590, y0: 76, y1: 90 },
+  { s: '0%', x0: 618, x1: 645, y0: 76, y1: 90 },
+  { s: '5.002,00', x0: 682, x1: 750, y0: 76, y1: 90 },
+  // Row 3: Missing Qty column (blank!) -> MUST deduce exact Qty = 8000 / 320 = 25!
+  { s: '3', x0: 20, x1: 35, y0: 110, y1: 124 },
+  { s: 'SKF Deep Groove Ball Bearing', x0: 60, x1: 260, y0: 110, y1: 124 },
+  { s: '320.00', x0: 372, x1: 430, y0: 110, y1: 124 },
+  { s: '8,000.00', x0: 522, x1: 590, y0: 110, y1: 124 },
+  { s: '18%', x0: 618, x1: 648, y0: 110, y1: 124 },
+  { s: '9,440.00', x0: 682, x1: 750, y0: 110, y1: 124 },
+];
+const ocrRows12 = sandbox.BillEngine.clusterBoxesToRows(noisyOcrBoxes, true);
+const ocrRes12 = sandbox.BillEngine.extractItemsFromPageRows(ocrRows12, null);
+assert.equal(ocrRes12.items.length, 3, `Expected 3 repaired OCR items, got ${JSON.stringify(ocrRes12.items)}`);
+assert.deepEqual(Array.from(ocrRes12.items.map(i => i.qty)), [12, 4, 25]);
+assert.deepEqual(Array.from(ocrRes12.items.map(i => i.price)), [540, 1250.5, 320]);
+assert.deepEqual(Array.from(ocrRes12.items.map(i => i.confidence)), ['high', 'high', 'high']);
+console.log('[PASS] 12. OCR Digit Repair (l2->12, 54O.OO->540), Trade Disc% + GST Math, European Decimals & Missing-Qty Deduction: 3/3 HIGH CONFIDENCE!');
+
+// =========================================================================
+// 13. SPEC-GUARDED OCR-TYPO FUZZY MATCHER (TOLERATES TYPOS, BLOCKS WRONG SPECS!)
+// =========================================================================
+const fuzzyTests = sandbox.matchExistingProducts([
+  { name: 'B0sch GWS 600 Ang1e Grlnder 100mm', qty: 2, price: 3650 },
+  { name: 'Finolx 1.5 Sq.mm FRLS Wre 90m', qty: 5, price: 1950 },
+  { name: 'Astral CPVC Sch80 Pipe 2-inch 3m', qty: 6, price: 1100 }, // 2-inch MUST NOT match 1-inch!
+  { name: 'ABB 16A C-Curve Single Pole MCB', qty: 10, price: 280 }, // 16A MUST NOT match ABB 32A!
+]);
+assert.equal(state.products.find(p => p.id === fuzzyTests[0].productMatch)?.sku, '0601388100', 'OCR typos on Bosch Grinder MUST match!');
+assert.equal(state.products.find(p => p.id === fuzzyTests[1].productMatch)?.sku, 'FRLS1.5SQ90', 'OCR typos on Finolex Wire MUST match!');
+assert.notEqual(state.products.find(p => p.id === fuzzyTests[2].productMatch)?.sku, 'AST-CPVC-SCH80-1', 'Spec guard MUST block 2-inch matching 1-inch!');
+assert.notEqual(state.products.find(p => p.id === fuzzyTests[3].productMatch)?.sku, 'ABB-MCB32C', 'Spec guard MUST block 16A matching 32A!');
+console.log('[PASS] 13. Spec-Guarded OCR-Fuzzy Matcher (fixes B0sch/Grlnder/Finolx typos, blocks 2in->1in & 16A->32A mismatches!)');
+
+// =========================================================================
+// 14. HINGLISH + DEVANAGARI NUMERALS + PIPE + PARENTHESIZED QUICK TEXT ORDERS
+// =========================================================================
+const hinglishOrder = [
+  '५ nag WD-40 Multi-Use Lubricant Spray 420ml @ 450',
+  'Qty: 4 | Bosch GWS 600 Angle Grinder | Rs 3650',
+  '1) Stanley PowerLock Tape Measure 5m (8 pcs) Rs.540',
+  '3 peti Hex Bolt M8x40 SS304 = 1560',
+].join('\n');
+const hiItems = sandbox.BillEngine.parseQuickTextOrder(hinglishOrder);
+assert.equal(hiItems.length, 4, `Expected 4 Hinglish/Devanagari items, got ${JSON.stringify(hiItems)}`);
+assert.deepEqual(Array.from(hiItems.map(i => i.qty)), [5, 4, 8, 3]);
+assert.deepEqual(Array.from(hiItems.map(i => i.price)), [450, 3650, 540, 520]);
+console.log('[PASS] 14. Hinglish/Devanagari/Pipe/Paren Orders (५ nag, Qty|Item|Rs, (8 pcs), 3 peti = 1560 -> unit 520): 4/4 EXACT!');
+
+// =========================================================================
+// 15. UNIVERSAL QR/BARCODE (GS1-128, UPC-A<->EAN-13 ZERO PREFIX, KV QR, PURCHASE
+//     SCAN, INVENTORY SCAN, QTY PRE-FILL) + 25-ROW BANNER TALLY EXCEL EXPORT
+// =========================================================================
+assert.equal(sandbox.findScanProduct('(01)08904012015090(30)10')?.sku, 'FRLS1.5SQ90', 'GS1-128 (01) GTIN scan failed');
+assert.equal(sandbox.extractScanCode('(01)08904012015090(30)10').qty, 10, 'GS1-128 (30) qty extraction failed');
+assert.equal(sandbox.findScanProduct('0079567420001')?.sku, 'WD40-420ML', 'UPC-A/EAN-13 leading-zero match failed');
+assert.equal(sandbox.findScanProduct('Product: Bosch Grinder\nSKU: 0601388100\nQty: 6')?.sku, '0601388100', 'Multi-line KV QR failed');
+assert.equal(sandbox.extractScanCode('Product: Bosch Grinder\nSKU: 0601388100\nQty: 6').qty, 6, 'Multi-line KV QR qty failed');
+assert.equal(sandbox.findScanProduct('{"name":"Fluke 117 True-RMS Digital Multimeter","qty":2}')?.sku, 'FLK-117', 'JSON name-only QR failed');
+
+// Test Purchase Modal Scan Context
+vm.runInContext('purchaseLines = [{ productId: "", qty: 1, unitCost: 0 }]', sandbox);
+sandbox.openScanModal('purchase');
+sandbox.onScanCode('{"sku":"0601388100","qty":5}');
+const pLines = vm.runInContext('purchaseLines', sandbox);
+assert.equal(pLines.length, 1);
+assert.equal(pLines[0].qty, 5);
+assert.equal(pLines[0].unitCost, 2750, 'Purchase scan must auto-fill costPrice (2750)');
+
+// Test Inventory Quick-Lookup Scan Context
+sandbox.openScanModal('stock');
+sandbox.onScanCode('FLK-117');
+assert.equal(vm.runInContext('stockQuery', sandbox), 'FLK-117', 'Inventory scan must filter stockQuery to scanned SKU');
+
+// Test Tally 22-Row Banner Excel Export with 2-Line Wrapped Header & HSN Summary Footer
+const tallyExcel = [];
+for (let k = 0; k < 20; k++) tallyExcel.push(['SHARMA HARDWARE METADATA ROW ' + k, '', '', '']);
+tallyExcel.push(['Sr', 'Description of', 'Billed', 'Unit']);
+tallyExcel.push(['No', 'Goods', 'Qty', 'Rate']);
+tallyExcel.push(['1', 'Bosch GWS 600 Angle Grinder', '4 NOS', '2,750.00']);
+tallyExcel.push(['2', 'Fluke 117 Digital Multimeter', '2 PCS', '14,800.00']);
+tallyExcel.push(['', 'Grand Total', '6', '40,600.00']);
+tallyExcel.push(['', 'HSN Summary', '', '']);
+const tallyExItems = sandbox.mapSheetRows(tallyExcel);
+assert.equal(tallyExItems.length, 2, `Expected 2 Tally Excel items after 20 banner rows, got ${JSON.stringify(tallyExItems)}`);
+assert.deepEqual(Array.from(tallyExItems.map(i => i.qty)), [4, 2]);
+assert.deepEqual(Array.from(tallyExItems.map(i => i.price)), [2750, 14800]);
+console.log('[PASS] 15. Universal QR/Barcode (GS1-128, UPC/EAN-13, Multi-line KV, Purchase Scan, Inventory Scan) + 22-Row Tally Excel: ALL PASS!');
+
 console.log('\n====================================================================');
-console.log('ALL 10 MASSIVE REAL-WORLD HARDWARE & PDF STRESS SUITES PASSED (0 BREAKAGE)!');
+console.log('ALL 15 MASSIVE REAL-WORLD ACCURACY & HARDWARE STRESS SUITES PASSED!');
 console.log('====================================================================');

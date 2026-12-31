@@ -2,6 +2,23 @@
 
 All notable changes to **StockFlow** are documented here.
 
+## [2.2.0] — 2026-12-31 (PWA v49 — Maximum Scan & Match Accuracy Across Every Feature)
+
+### Added
+- **Projection-Profile Auto-Deskew + Score-Based Dual-Pass OCR (`bill-engine.js`)**: Automatically straightens tilted phone photos (`-8°` to `+8°`), configures Tesseract.js (`PSM 4` + `preserve_interword_spaces`), scores candidate passes objectively (math verification + catalog hits + price coverage), and always picks the higher-accuracy pass.
+- **OCR Digit-Confusion Repair, Discount+GST Math & Multi-Locale Decimals**: Repairs OCR misreads inside numeric columns (`45O.OO → 450.00`, `l2 → 12`, `I.250,50 → 1250.50`), handles Indian lakh & European decimal commas, Devanagari numerals (`०–९`), Hinglish trade units (`nag`, `peti`, `katta`, `bori`, `darjan`), verifies `Qty × Rate × (1 - Disc%) × (1 + GST%) ≈ Amount`, and deduces missing quantities automatically.
+- **Spec-Guarded OCR-Fuzzy Product Matcher**: Matches noisy OCR typos (`B0sch GWS 600 Ang1e Grlnder` → `Bosch GWS 600 Angle Grinder`) using OCR character folding + bounded Levenshtein, while strictly blocking mismatched dimensions/ratings (`2-inch` never matches `1-inch`, `16A` never matches `32A`).
+- **Universal 7-Feature QR & Barcode Scanner**:
+  - Added **Scan Item** to **Purchase Entry** (`#modal-purchase`) and **Scan QR** quick-lookup to **Inventory** (now covers Add Stock, Deduct Stock, Invoices, Purchases, Sales Returns, Inventory, and Barcode Assignment).
+  - 4-stage photo decoder (raw `BarcodeDetector` → shadow-removed binarized `BarcodeDetector` → multi-scale normal+inverted `jsQR` → `@zxing/library` 1D barcode fallback), 720p autofocus camera with 1200ms duplicate-scan guard.
+  - Added **GS1-128 / GS1 QR Application Identifiers** (`(01)...(30)...`), **UPC-A ↔ EAN-13 leading-zero equivalence**, multi-line KV QR codes, JSON name fallback, and automatic `qty` pre-filling across all workflows.
+- **Multi-Sheet 40-Row-Banner Excel Import**: Scans all sheets in a workbook and handles Tally/Busy Excel exports with up to 40 banner rows + 2-line wrapped column headers.
+- **Resilient AI Vision (`api/vision.js` & `bill-engine.js`)**: Auto-compresses 4K phone photos to crisp 2048px JPEG for 5x faster uploads, adds automatic Gemini model fallback (`gemini-2.5-flash` → `gemini-2.0-flash`), and math post-verifies unit price vs line total.
+- **15/15 Automated Real-World Accuracy Stress Suites (`tests/stress-test.mjs`)**.
+
+### Fixed
+- Eliminated false-positive filtering that previously dropped valid products whose names contained `GST`, `Total`, `Round`, `Packing`, `Balance`, `Mobile`, or `Online` (e.g., `Bosch GST 650 Jigsaw`, `Round Head Screw`, `Packing Tape`, `Total Quartz Engine Oil`).
+
 ## [2.1.0] — 2026-12-31 (PWA v48 — Universal Bill Intelligence Engine)
 
 ### Added

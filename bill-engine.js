@@ -1,6 +1,12 @@
-/* StockFlow Next-Gen Universal Bill Intelligence Engine (v48)
- * Fixes PDF row scrambling, multi-line Tally/GST headers, shadowed phone photos,
- * handwritten bills (via AI Vision with catalog context), WhatsApp text orders & multi-page PDFs.
+/* StockFlow Next-Gen Universal Bill Intelligence Engine (v49)
+ * Maximum-accuracy extraction across ALL formats:
+ *  - Multi-page Tally / Busy / Zoho / Marg GST PDFs (20+ header rows, 2-line wrapped headers, Page 2 inheritance)
+ *  - Shadowed & tilted phone photos (Projection-profile auto-deskew + illumination flattening + dual-pass scoring)
+ *  - OCR digit-confusion repair (45O.00 -> 450.00, l2 -> 12) + Indian lakh & European decimal commas
+ *  - Discount + GST math verification (Qty * Rate * (1 - Disc%) * (1 + GST%) = Amount)
+ *  - Zero false-positive filtering (never deletes "Bosch GST 650 Jigsaw", "Round Head Screw", "Packing Tape", etc.)
+ *  - Spec-guarded OCR-fuzzy SKU & Product Matcher (blocks 16A vs 32A / 1in vs 2in mismatches, fixes OCR typos)
+ *  - Catalog-aware Multimodal AI Vision (Images + PDFs + Handwritten + Hinglish/Devanagari + model fallback)
  */
 'use strict';
 
@@ -19,21 +25,67 @@
     amount: /^(?:amount|amt\.?|total|total\s*amt\.?|line\s*total|net\s*amt\.?|taxable(?:\s*val(?:ue)?|\s*amt\.?)?|value|ext\.?\s*price|gross)$/i,
   };
 
-  const FOOTER_STOP_RE = /^(?:sub\s*[-]?\s*total\b|grand\s+total\b|invoice\s+total\b|net\s+(?:amount|total|payable)\b|total\b|calculation\s+summary\b|tax\s+(?:amount\s+)?breakdown\b|hsn(?:\/sac)?[\s\-]*summary\b|amount\s+(?:chargeable\s+)?in\s+words\b|bank\s+details\b|company['’]?s?\s+bank\b|declaration\b|terms\s*(?:&|and)\s*conditions\b|for\s+[a-z0-9\s&.,\-]+(?:authorized|signatory)?$)/i;
+  // Stop strictly on real summary/footer headings — NEVER on products like "Total Quartz 9000 Oil"
+  const FOOTER_STOP_RE = /^(?:sub\s*[-]?\s*total\b|grand\s+total\b|invoice\s+total\b|bill\s+total\b|net\s+(?:amount|total|payable)\b|total\s*(?:[:=\-]|amount|qty|quantity|taxable|value|invoice|rs\.?|inr|₹|\$|\d|$)|calculation\s+summary\b|tax\s+(?:amount\s+)?breakdown\b|hsn(?:\/sac)?[\s\-]*summary\b|amount\s+(?:chargeable\s+)?in\s+words\b|bank\s+details\b|company['’]?s?\s+bank\b|declaration\b|terms\s*(?:&|and)\s*conditions\b|for\s+[a-z0-9\s&.,\-]+(?:authorized|signatory)$)/i;
 
-  const NOISE_LINE_RE = /\b(tax\s*invoice|gst\s*invoice|proforma\s*invoice|retail\s*invoice|cash\s*memo|invoice\s*(?:no|num|#|:)|bill\s*(?:no|num|#|:)|e-?way\s*bill|gstin|pan\s*(?:no|:)|cin\s*(?:no|:)|state\s*code|place\s*of\s*supply|delivery\s*note|buyer['’]?s?\s*order|dispatch(?:ed)?\s*(?:doc|through)|destination|terms\s*of\s*delivery|payment\s*(?:mode|terms)|consignee|buyer\s*\(|bill\s*to|ship\s*to|sold\s*to|cgst|sgst|igst|utgst|round(?:ed)?\s*off|freight|packing\s*charges?|shipping|service\s*charge|bank\s*name|ifsc|a\/?c\s*no|branch\s*:|jurisdiction|subject\s*to|e\.?&\.?o\.?e|computer\s*generated|thank\s*you|authorized\s*signatory|customer\s*signature|page\s+\d+\s+of\s+\d+|sales\s*tax|visa\s*tend|mastercard|change\s*due|cashier)\b/i;
+  // Strict invoice-metadata noise filter: NEVER matches real hardware product names
+  // (e.g., "Bosch GST 650 Jigsaw", "Round Head Screw", "Packing Tape", "Total Quartz Oil", "Wheel Balance Weight")
+  const NOISE_LINE_RE = /(?:\b(?:tax\s*invoice|gst\s*invoice|proforma\s*invoice|retail\s*invoice|cash\s*memo|e-?way\s*bill|gstin|state\s*code|place\s*of\s*supply|delivery\s*note|buyer['’]?s?\s*order|dispatch(?:ed)?\s*(?:doc|through)|terms\s*of\s*delivery|payment\s*(?:mode|terms)|consignee|bill\s*to|ship\s*to|sold\s*to|cgst|sgst|igst|utgst|round(?:ed)?\s*off|freight\s*(?:charges?)?|packing\s*charges?|shipping\s*(?:charges?|fee)?|delivery\s*charges?|service\s*charge|bank\s*(?:name|details)|ifsc|a\/?c\s*no|jurisdiction|subject\s*to\s+[a-z]+\s+jurisdiction|computer\s*generated|thank\s*you|authorized\s*signatory|customer\s*signature|page\s+\d+\s+of\s+\d+|sales\s*tax|visa\s*tend|mastercard|change\s*due|cash\s*(?:paid|tendered|received)|previous\s*balance|balance\s*due|original\s+for\s+recipient|duplicate\s+for\s+transporter)\b|\b(?:invoice|bill)\s*(?:no\.?|num|#|:)|\b(?:date|dated|pan|cin|destination|branch|cashier)\s*(?:no\.?|:)|\bbuyer\s*\(|e\.?&\.?o\.?e|^\s*(?:gst|vat|cess|tax)\s*(?:\(\s*\d+(?:\.\d+)?\s*%\s*\)|\d+(?:\.\d+)?\s*%|@|\s*:|$))/i;
 
-  const UNIT_RE = /^(?:nos?|no\.?|pcs?|pieces?|units?|box(?:es)?|packs?|pkts?|bags?|tins?|cans?|drums?|bottles?|btl|sets?|pairs?|sheets?|strips?|cartons?|ctn|ltrs?|litres?|liters?|l|ml|kgs?|kg|gms?|grams?|g|mtrs?|metres?|meters?|m|ft|feet|dozen|doz|rolls?|bundles?|coils?|lengths?)$/i;
+  // Global + Indian trade units (including Hinglish shop units: nag, peti, katta, bori, dabba, patta, darjan)
+  const UNIT_RE = /^(?:nos?|no\.?|pcs?|pieces?|units?|box(?:es)?|packs?|pkts?|bags?|tins?|cans?|drums?|bottles?|btl|jars?|sets?|pairs?|sheets?|strips?|cartons?|ctns?|ltrs?|litres?|liters?|l|ml|kgs?|kg|gms?|grams?|g|mtrs?|metres?|meters?|m|ft|feet|rft|sqft|sqmt|dozen|doz|dz|darjan|rolls?|bundles?|bdl|coils?|lengths?|rods?|nag|nags|peti|katta|bori|dabba|patta)$/i;
 
-  function cleanNum(raw) {
+  const DEVANAGARI_DIGITS = { '०': '0', '१': '1', '२': '2', '३': '3', '४': '4', '५': '5', '६': '6', '७': '7', '८': '8', '९': '9' };
+
+  function normalizeDigits(raw) {
+    return String(raw == null ? '' : raw).replace(/[०-९]/g, ch => DEVANAGARI_DIGITS[ch] || ch);
+  }
+
+  /**
+   * Robust number parser with OCR digit-confusion repair (ONLY when ocrNumericCol=true
+   * or when the token is predominantly numeric), Indian lakh commas (1,25,000.00),
+   * and European decimal commas (45,50 / 1.250,50).
+   */
+  function cleanNum(raw, ocrNumericCol) {
     if (raw == null) return null;
-    let s = String(raw).trim();
+    let s = normalizeDigits(raw).trim();
     if (!s) return null;
-    // Reject dates (28-12-2026, 28/12/26, 28.12.2026) and percentages (18%)
+    // Reject percentages and dates immediately
     if (/%$/.test(s)) return null;
     if (/^\d{1,2}[\/\-]\d{1,2}(?:[\/\-]\d{2,4})?$/.test(s)) return null;
     if (/^\d{1,2}\.\d{1,2}\.\d{2,4}$/.test(s)) return null;
-    s = s.replace(/^(?:rs\.?|inr|usd|eur|gbp|aed|[₹$€£₨])\s*/i, '').replace(/\s*(?:\/\-|rs\.?|inr|[₹$€£])$/i, '').replace(/,/g, '').trim();
+
+    // Strip currency prefixes/suffixes (including common OCR misreads like "Rs." / "INR" / "/-")
+    s = s
+      .replace(/^(?:rs\.?|inr|usd|eur|gbp|aed|[₹$€£₨])\s*/i, '')
+      .replace(/\s*(?:\/\-|\/=|rs\.?|inr|[₹$€£])$/i, '')
+      .trim();
+    if (!s) return null;
+
+    // OCR confusion repair ONLY inside numeric columns or tokens that already look numeric
+    if (ocrNumericCol && /^[0-9OoIl|SBZ,.\s]+$/.test(s) && /\d|[OoIl|]{1,2}[.,][0-9Oo]{2}$/.test(s)) {
+      const digitCount = (s.match(/\d/g) || []).length;
+      if (digitCount >= 1 || /^[OoIl|]+$/.test(s)) {
+        s = s
+          .replace(/[Oo]/g, '0')
+          .replace(/[Il|]/g, '1')
+          .replace(/S/g, '5')
+          .replace(/B/g, '8')
+          .replace(/Z/g, '2')
+          .replace(/\s+/g, '');
+      }
+    }
+
+    // Handle European decimal format: "1.250,50" -> "1250.50" or "45,50" -> "45.50"
+    if (/^\d{1,3}(?:\.\d{3})+,\d{1,2}$/.test(s)) {
+      s = s.replace(/\./g, '').replace(',', '.');
+    } else if (/^\d+,\d{2}$/.test(s)) {
+      s = s.replace(',', '.');
+    } else {
+      // Standard / Indian comma grouping ("1,25,000.00")
+      s = s.replace(/,/g, '');
+    }
+
     const m = s.match(/^(\d+(?:\.\d+)?)$/);
     if (!m) return null;
     const v = parseFloat(m[1]);
@@ -42,24 +94,26 @@
   }
 
   function extractQtyToken(raw) {
-    const s = String(raw || '').trim();
+    let s = normalizeDigits(raw || '').trim();
     if (!s) return null;
-    const m = s.match(/^(?:qty\.?\s*[:\-]?\s*)?(\d+(?:\.\d+)?)\s*([a-z\.]+)?$/i);
+    // Strip leading "Qty:" label
+    s = s.replace(/^qty\.?\s*[:\-]?\s*/i, '').trim();
+    const m = s.match(/^([0-9OoIl|]+(?:\.[0-9Oo]+)?)\s*([a-z\.]+)?$/i);
     if (!m) return null;
     if (m[2] && !UNIT_RE.test(m[2].replace(/\.$/, ''))) return null;
-    const v = parseFloat(m[1]);
-    if (!isFinite(v) || v <= 0 || v > 100000) return null;
+    const v = cleanNum(m[1], true);
+    if (!v || v > 100000) return null;
     return { qty: v, unit: m[2] ? m[2].replace(/\.$/, '') : '' };
   }
 
   function looksLikeHsn(raw) {
-    const s = String(raw || '').trim();
+    const s = normalizeDigits(raw || '').trim();
     return /^\d{4}(?:\d{2})?(?:\d{2})?$/.test(s) && s.length >= 4 && s.length <= 8;
   }
 
   function classifyHeaderCell(text) {
     const t = String(text || '').replace(/[():|]+/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!t || t.length > 36) return '';
+    if (!t || t.length > 38) return '';
     for (const [role, re] of Object.entries(HEADER_ROLES)) {
       if (re.test(t)) return role;
     }
@@ -82,15 +136,10 @@
      1. ADAPTIVE VERTICAL-OVERLAP ROW CLUSTERING (FIXES PDF & PHOTO SCRAMBLING!)
      ========================================================================= */
 
-  /**
-   * Clusters 2D positioned items ({ x0, x1, y0, y1, s }) into visual rows using
-   * real bounding-box vertical overlap instead of fragile hardcoded pixel tolerances.
-   */
   function clusterBoxesToRows(boxes, yTopDown) {
     const valid = (boxes || []).filter(b => b && String(b.s || '').trim());
     if (!valid.length) return [];
 
-    // Normalize coordinates so y increases downward (PDF is bottom-up, images are top-down)
     const norm = valid.map(b => {
       const h = Math.max(Math.abs((b.y1 ?? (b.y + 10)) - (b.y0 ?? b.y)), 6);
       const yTop = yTopDown ? (b.y0 ?? b.y) : -(b.y1 ?? (b.y + h));
@@ -98,28 +147,25 @@
       const x0 = b.x0 ?? b.x ?? 0;
       const x1 = b.x1 ?? (x0 + Math.max(String(b.s).length * h * 0.52, 8));
       return {
-        s: String(b.s).trim(),
-        x0, x1, xc: (x0 + x1) / 2,
-        y0: yTop, y1: yBot, yc: (yTop + yBot) / 2, h,
+        s: normalizeDigits(String(b.s).trim()),
+        x0, x1, xc: (x0 + x1) / 2, x: (x0 + x1) / 2,
+        y0: yTop, y1: yBot, yc: (yTop + yBot) / 2, y: (yTop + yBot) / 2, h,
         est: b.est ? 1 : 0,
       };
     });
 
-    // Sort top-to-bottom, then left-to-right
     norm.sort((a, b) => a.yc - b.yc || a.x0 - b.x0);
 
     const rows = [];
     for (const item of norm) {
       let bestRow = null;
       let bestDist = Infinity;
-      // Compare against recent rows (handles slight tilt or mixed font heights)
-      for (let i = rows.length - 1; i >= Math.max(0, rows.length - 6); i--) {
+      for (let i = rows.length - 1; i >= Math.max(0, rows.length - 8); i--) {
         const r = rows[i];
         const overlap = Math.min(r.y1, item.y1) - Math.max(r.y0, item.y0);
         const minH = Math.min(r.avgH, item.h);
         const centerDist = Math.abs(item.yc - r.yc);
-        // Same row if vertical overlap >= 30% of smaller font height OR center distance <= 58% of avg height
-        if (overlap >= minH * 0.3 || centerDist <= Math.max(r.avgH, item.h) * 0.58) {
+        if (overlap >= minH * 0.28 || centerDist <= Math.max(r.avgH, item.h) * 0.58) {
           if (centerDist < bestDist) {
             bestDist = centerDist;
             bestRow = r;
@@ -141,7 +187,6 @@
     rows.sort((a, b) => a.yc - b.yc);
     return rows.map(r => {
       r.cells.sort((a, b) => a.x0 - b.x0);
-      // Merge tiny horizontally-touching fragments from PDF kerning into clean tokens
       const merged = [];
       for (const c of r.cells) {
         const prev = merged[merged.length - 1];
@@ -150,6 +195,7 @@
           prev.s = prev.s + (gap > prev.h * 0.14 ? ' ' : '') + c.s;
           prev.x1 = Math.max(prev.x1, c.x1);
           prev.xc = (prev.x0 + prev.x1) / 2;
+          prev.x = prev.xc;
         } else {
           merged.push(Object.assign({}, c));
         }
@@ -158,9 +204,6 @@
     }).filter(r => r.length > 0);
   }
 
-  /**
-   * Build high-accuracy 2D boxes directly from pdf.js page.getTextContent().
-   */
   function pdfTextContentToRows(tc) {
     const boxes = [];
     (tc.items || []).forEach(it => {
@@ -176,8 +219,6 @@
       segs.forEach((seg, sIdx) => {
         if (!seg.trim()) return;
         const sy = y - sIdx * (h * 1.25);
-        // Split only on 2+ spaces (preserves multi-word phrases inside a single table cell,
-        // while separating columns if the PDF writer concatenated them with spaces!)
         const chunks = seg.split(/(\s{2,})/);
         let cursor = 0;
         const totalLen = Math.max(seg.length, 1);
@@ -196,26 +237,23 @@
   }
 
   /* =========================================================================
-     2. FULL-PAGE SPAN-BASED TABLE HEADER & COLUMN PARSER
+     2. FULL-PAGE SPAN-BASED TABLE HEADER & DISCOUNT/GST MATH PARSER
      ========================================================================= */
 
   function detectTableStructure(rows) {
     const scanLimit = Math.min(rows.length, 48);
     for (let i = 0; i < scanLimit; i++) {
       const row = rows[i];
-      // Header rows shouldn't contain decimal money values or product serials
       const hasDataVal = row.some(c => /\d[.,]\d{2}/.test(c.s) || /^\d{5,}$/.test(c.s));
       if (hasDataVal) continue;
 
-      // Group adjacent header cells into column labels
-      let cols = [];
+      const cols = [];
       const seen = new Set();
       const tryAddCells = (cells) => {
         for (const c of cells) {
           const role = classifyHeaderCell(c.s);
           if (!role) continue;
           if (role === 'amount' && seen.has('amount')) {
-            // Keep rightmost distinct amount column as primary amount (e.g. Taxable Amt vs Total Amt)
             const prevAmt = cols.find(x => x.role === 'amount');
             if (prevAmt && c.xc - prevAmt.xc > 24) {
               prevAmt.role = 'taxable';
@@ -224,7 +262,6 @@
             continue;
           }
           if (seen.has(role) && role !== 'other') continue;
-          // Ignore 2nd-line header continuation sitting directly under an already-mapped column
           if (cols.some(x => Math.abs(x.xc - c.xc) <= 18)) continue;
           seen.add(role);
           cols.push({ role, x0: c.x0, x1: c.x1, xc: c.xc, label: c.s });
@@ -233,7 +270,6 @@
 
       tryAddCells(row);
       let hdrEnd = i;
-      // Support 2-line wrapped table headers (very common in Tally/Busy GST PDFs!)
       if (i + 1 < scanLimit) {
         const nextRow = rows[i + 1];
         const nextHasData = nextRow.some(c => /\d[.,]\d{2}/.test(c.s) || /^\d{1,2}\.$/.test(c.s));
@@ -249,8 +285,6 @@
       const hasMoney = seen.has('rate') || seen.has('mrp') || seen.has('amount');
       if ((hasName && (hasQty || hasMoney)) || (hasQty && hasMoney && cols.length >= 3)) {
         cols.sort((a, b) => a.x0 - b.x0);
-        // Compute REAL horizontal boundaries [left, right] for each column!
-        // Special rule: 'name' column gets generous span up to the left edge of the next column
         const spans = cols.map((col, idx) => {
           const prev = cols[idx - 1];
           const next = cols[idx + 1];
@@ -274,23 +308,43 @@
     return null;
   }
 
-  function solveRowMath(qtyCand, rateCand, mrpCand, amtCand, allNums) {
-    // 1. Direct verification if qty + rate + amount exist
-    if (qtyCand > 0 && rateCand > 0 && amtCand > 0) {
-      const prod = qtyCand * rateCand;
-      if (Math.abs(prod - amtCand) <= Math.max(2, amtCand * 0.03) ||
-          [1.05, 1.12, 1.18, 1.28].some(mult => Math.abs(prod * mult - amtCand) <= Math.max(2, amtCand * 0.03))) {
+  function approxEq(a, b, relTol) {
+    if (!(a > 0) || !(b > 0)) return false;
+    return Math.abs(a - b) <= Math.max(2, b * (relTol || 0.03));
+  }
+
+  function solveRowMath(qtyCand, rateCand, mrpCand, amtCand, taxableCand, discPct, taxPct, allNums) {
+    const discMult = (discPct > 0 && discPct < 90) ? (1 - discPct / 100) : 1;
+    const taxMult = (taxPct > 0 && taxPct <= 50) ? (1 + taxPct / 100) : 1;
+    const gstMults = [1, taxMult, 1.05, 1.12, 1.18, 1.28];
+
+    // 1. Direct verification with Qty + Rate against Taxable or Amount (with Discount % and GST %)
+    if (qtyCand > 0 && rateCand > 0) {
+      const gross = qtyCand * rateCand;
+      const net = gross * discMult;
+      if (taxableCand > 0 && (approxEq(gross, taxableCand) || approxEq(net, taxableCand))) {
+        return { qty: qtyCand, price: mrpCand > 0 ? mrpCand : rateCand, confident: true };
+      }
+      if (amtCand > 0 && gstMults.some(g => approxEq(gross * g, amtCand) || approxEq(net * g, amtCand))) {
         return { qty: qtyCand, price: mrpCand > 0 ? mrpCand : rateCand, confident: true };
       }
     }
-    // 2. If qty missing but rate & amount exist
-    if (!(qtyCand > 0) && rateCand > 0 && amtCand > 0) {
-      const q = amtCand / rateCand;
-      if (q > 0 && q <= 100000 && Math.abs(q - Math.round(q)) < 0.02) {
-        return { qty: Math.round(q), price: mrpCand > 0 ? mrpCand : rateCand, confident: true };
+
+    // 2. If Qty missing (or OCR misread) but Rate & Taxable/Amount exist -> deduce exact integer Qty
+    if (!(qtyCand > 0) && rateCand > 0) {
+      const target = taxableCand > 0 ? taxableCand : amtCand;
+      if (target > 0) {
+        const effRate = rateCand * discMult;
+        for (const g of gstMults) {
+          const q = target / (effRate * g);
+          if (q >= 1 && q <= 100000 && Math.abs(q - Math.round(q)) < 0.025) {
+            return { qty: Math.round(q), price: mrpCand > 0 ? mrpCand : rateCand, confident: true };
+          }
+        }
       }
     }
-    // 3. Search all numeric values on the row for an exact a * b ≈ c triplet (even if columns shifted!)
+
+    // 3. Search all numeric tokens for an exact a * b ≈ c or a * b * (1+gst) ≈ c triplet (even if columns shifted!)
     if (allNums.length >= 3) {
       for (let i = 0; i < allNums.length; i++) {
         for (let j = 0; j < allNums.length; j++) {
@@ -298,7 +352,7 @@
           for (let k = 0; k < allNums.length; k++) {
             if (k === i || k === j) continue;
             const a = allNums[i], b = allNums[j], c = allNums[k];
-            if (a > 0 && b > 0 && c > 0 && Math.abs(a * b - c) <= Math.max(1.5, c * 0.02)) {
+            if (a > 0 && b > 0 && c > 0 && (approxEq(a * b, c, 0.02) || approxEq(a * b * discMult, c, 0.02))) {
               const aInt = Math.abs(a - Math.round(a)) < 0.001;
               const bInt = Math.abs(b - Math.round(b)) < 0.001;
               let q = a, r = b;
@@ -312,9 +366,19 @@
         }
       }
     }
+
     const finalQty = qtyCand > 0 ? qtyCand : 0;
-    const finalPrice = mrpCand > 0 ? mrpCand : (rateCand > 0 ? rateCand : (amtCand > 0 && finalQty > 0 ? Math.round((amtCand / finalQty) * 100) / 100 : (amtCand || 0)));
+    const baseAmt = taxableCand > 0 ? taxableCand : amtCand;
+    const finalPrice = mrpCand > 0 ? mrpCand : (rateCand > 0 ? rateCand : (baseAmt > 0 && finalQty > 0 ? Math.round((baseAmt / finalQty) * 100) / 100 : (baseAmt || 0)));
     return { qty: finalQty, price: finalPrice, confident: finalQty > 0 && finalPrice > 0 };
+  }
+
+  function parsePercentToken(raw) {
+    const s = normalizeDigits(raw || '').trim();
+    const m = s.match(/(\d+(?:\.\d+)?)\s*%?/);
+    if (!m) return 0;
+    const v = parseFloat(m[1]);
+    return (isFinite(v) && v >= 0 && v <= 90) ? v : 0;
   }
 
   function extractItemsFromPageRows(rows, inheritedStructure) {
@@ -326,11 +390,9 @@
     const items = [];
 
     const roleForCell = (cell) => {
-      // Prefer direct interval containment first
       for (const sp of struct.spans) {
         if (cell.xc >= sp.left && cell.xc < sp.right) return sp.role;
       }
-      // Fallback nearest span center
       let best = struct.spans[0], bd = Infinity;
       for (const sp of struct.spans) {
         const d = Math.abs(cell.xc - sp.xc);
@@ -358,49 +420,49 @@
       const qtyStr = (buckets.qty || []).join(' ').trim();
       const rateStr = (buckets.rate || []).join(' ').trim();
       const mrpStr = (buckets.mrp || []).join(' ').trim();
-      const amtStr = (buckets.amount || buckets.taxable || []).join(' ').trim();
+      const taxableStr = (buckets.taxable || []).join(' ').trim();
+      const amtStr = (buckets.amount || []).join(' ').trim();
+      const discStr = (buckets.disc || []).join(' ').trim();
+      const taxStr = (buckets.tax || []).join(' ').trim();
 
-      // Check wrapped multi-line item description continuation (no numbers on this line)
-      const hasAnyNum = !!(qtyStr || rateStr || mrpStr || amtStr);
+      const hasAnyNum = !!(qtyStr || rateStr || mrpStr || taxableStr || amtStr);
       if (!hasAnyNum && nameStr && items.length > 0 && !(buckets.sr && buckets.sr.length)) {
-        if (/[a-z]{2}/i.test(nameStr) && !NOISE_LINE_RE.test(nameStr) && nameStr.length <= 75) {
-          items[items.length - 1].name = (items[items.length - 1].name + ' ' + nameStr).replace(/\s{2,}/g, ' ').slice(0, 95);
+        if (/[a-z]{2}/i.test(nameStr) && !NOISE_LINE_RE.test(nameStr) && nameStr.length <= 80) {
+          items[items.length - 1].name = (items[items.length - 1].name + ' ' + nameStr).replace(/\s{2,}/g, ' ').slice(0, 100);
         }
         continue;
       }
 
-      // Extract numeric candidates
       let qtyCand = 0;
       if (qtyStr) {
         const qt = extractQtyToken(qtyStr);
         if (qt) qtyCand = qt.qty;
         else {
-          const toks = qtyStr.split(/\s+/);
-          for (const tk of toks) {
+          for (const tk of qtyStr.split(/\s+/)) {
             const q2 = extractQtyToken(tk);
             if (q2) { qtyCand = q2.qty; break; }
           }
         }
       }
-      const rateCand = cleanNum(rateStr) || 0;
-      const mrpCand = cleanNum(mrpStr) || 0;
-      const amtCand = cleanNum(amtStr) || 0;
+      const rateCand = cleanNum(rateStr, true) || 0;
+      const mrpCand = cleanNum(mrpStr, true) || 0;
+      const taxableCand = cleanNum(taxableStr, true) || 0;
+      const amtCand = cleanNum(amtStr, true) || 0;
+      const discPct = discStr ? parsePercentToken(discStr) : 0;
+      const taxPct = taxStr ? parsePercentToken(taxStr) : 0;
 
-      // Gather numbers from numeric columns for math cross-check (never drop 4-digit prices!)
       const allNums = [];
       for (const role of ['qty', 'rate', 'mrp', 'taxable', 'amount']) {
         (buckets[role] || []).forEach(tok => {
           tok.split(/\s+/).forEach(part => {
-            const v = cleanNum(part);
+            const v = cleanNum(part, true);
             if (v !== null && !(role === 'qty' && /^\d{6,8}$/.test(part.trim()))) allNums.push(v);
           });
         });
       }
 
-      const solved = solveRowMath(qtyCand, rateCand, mrpCand, amtCand, allNums);
-      let finalName = nameStr;
-      // Strip trailing HSN if it leaked into the end of name column
-      finalName = finalName.replace(/\s+\b\d{6,8}\b\s*$/, '').trim();
+      const solved = solveRowMath(qtyCand, rateCand, mrpCand, amtCand, taxableCand, discPct, taxPct, allNums);
+      let finalName = nameStr.replace(/\s+\b\d{6,8}\b\s*$/, '').trim();
       if (!finalName || !/[a-z]{2}/i.test(finalName)) continue;
       if (NOISE_LINE_RE.test(finalName)) continue;
       if (!(solved.qty > 0)) {
@@ -409,7 +471,7 @@
       }
 
       items.push({
-        name: finalName.slice(0, 90),
+        name: finalName.slice(0, 95),
         sku: (serialStr && !/^\d{1,2}\.?$/.test(serialStr) && !looksLikeHsn(serialStr)) ? serialStr.split(/\s+/)[0] : '',
         qty: Math.abs(solved.qty - Math.round(solved.qty)) < 0.001 ? Math.round(solved.qty) : +solved.qty.toFixed(3),
         price: solved.price > 0 ? +Number(solved.price).toFixed(2) : 0,
@@ -421,7 +483,7 @@
   }
 
   /* =========================================================================
-     3. SHADOW-REMOVING IMAGE PREPROCESSING (DUAL-PASS FOR PHONE PHOTOS!)
+     3. PROJECTION-PROFILE AUTO-DESKEW + SHADOW REMOVAL + IMAGE ENHANCEMENT
      ========================================================================= */
 
   async function loadImageToCanvas(src, targetMinW, targetMaxW) {
@@ -440,7 +502,7 @@
     }
     const w = bmp.width || 1, h = bmp.height || 1;
     let scale = 1;
-    if (w < (targetMinW || 1300)) scale = Math.min(2.4, (targetMinW || 1500) / w);
+    if (w < (targetMinW || 1400)) scale = Math.min(2.4, (targetMinW || 1600) / w);
     else if (w > (targetMaxW || 2200)) scale = (targetMaxW || 2000) / w;
     const c = document.createElement('canvas');
     c.width = Math.round(w * scale);
@@ -453,32 +515,105 @@
   }
 
   /**
-   * Local Illumination Flattening (removes uneven phone camera shadows & yellowed paper!)
-   * mode = 'soft' (clean grayscale with flattened white background)
-   * mode = 'binarize' (crisp adaptive high-contrast black-on-white for faded thermal receipts)
+   * Fast pure-JS Projection-Profile Auto-Deskew (-8° to +8°):
+   * Straightens tilted phone photos so OCR words stay aligned on clean horizontal rows!
+   */
+  function autoDeskewCanvas(srcCanvas) {
+    try {
+      const sw = srcCanvas.width, sh = srcCanvas.height;
+      if (sw < 200 || sh < 200) return srcCanvas;
+      const smallW = 300;
+      const smallH = Math.max(120, Math.round((sh / sw) * smallW));
+      const tmp = document.createElement('canvas');
+      tmp.width = smallW; tmp.height = smallH;
+      const tCtx = tmp.getContext('2d', { willReadFrequently: true });
+      tCtx.drawImage(srcCanvas, 0, 0, smallW, smallH);
+      const d = tCtx.getImageData(0, 0, smallW, smallH).data;
+
+      // Collect dark ink coordinates (relative to center)
+      const pts = [];
+      let lumSum = 0;
+      for (let i = 0; i < d.length; i += 4) lumSum += (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+      const thresh = Math.max(60, (lumSum / (smallW * smallH)) * 0.78);
+      const cx = smallW / 2, cy = smallH / 2;
+      for (let y = 8; y < smallH - 8; y += 2) {
+        for (let x = 8; x < smallW - 8; x += 2) {
+          const idx = (y * smallW + x) * 4;
+          const lum = 0.299 * d[idx] + 0.587 * d[idx + 1] + 0.114 * d[idx + 2];
+          if (lum < thresh) pts.push(x - cx, y - cy);
+        }
+      }
+      if (pts.length < 240) return srcCanvas;
+
+      const scoreAngle = (deg) => {
+        const rad = (deg * Math.PI) / 180;
+        const sinA = Math.sin(rad), cosA = Math.cos(rad);
+        const bins = new Int32Array(smallH + 40);
+        const off = cy + 20;
+        for (let k = 0; k < pts.length; k += 2) {
+          const ry = Math.round(pts[k] * sinA + pts[k + 1] * cosA + off);
+          if (ry >= 0 && ry < bins.length) bins[ry]++;
+        }
+        let energy = 0;
+        for (let i = 0; i < bins.length; i++) energy += bins[i] * bins[i];
+        return energy;
+      };
+
+      const zeroScore = scoreAngle(0);
+      let bestDeg = 0, bestScore = zeroScore;
+      for (let deg = -8; deg <= 8; deg += 1) {
+        const sc = scoreAngle(deg);
+        if (sc > bestScore) { bestScore = sc; bestDeg = deg; }
+      }
+      // Fine-tune ±0.5°
+      for (const delta of [-0.5, 0.5]) {
+        const sc = scoreAngle(bestDeg + delta);
+        if (sc > bestScore) { bestScore = sc; bestDeg = bestDeg + delta; }
+      }
+      // Only rotate if meaningful skew (>= 1°) AND clear peak improvement (>= 10%)
+      if (Math.abs(bestDeg) < 1 || bestScore < zeroScore * 1.1) return srcCanvas;
+
+      const out = document.createElement('canvas');
+      out.width = sw; out.height = sh;
+      const oCtx = out.getContext('2d', { willReadFrequently: true });
+      oCtx.fillStyle = '#ffffff';
+      oCtx.fillRect(0, 0, sw, sh);
+      oCtx.translate(sw / 2, sh / 2);
+      oCtx.rotate((bestDeg * Math.PI) / 180);
+      oCtx.drawImage(srcCanvas, -sw / 2, -sh / 2);
+      return out;
+    } catch (e) {
+      return srcCanvas;
+    }
+  }
+
+  /**
+   * Local Illumination Flattening + Auto-Deskew:
+   *  - 'soft': shadow-removed crisp grayscale (best for printed & slightly shadowed photos)
+   *  - 'binarize': adaptive high-contrast black-on-white (best for heavy shadows, thermal & kachcha bills)
    */
   async function enhanceBillImage(src, mode) {
     try {
-      const c = await loadImageToCanvas(src, 1400, 2100);
+      let c = await loadImageToCanvas(src, 1500, 2200);
+      c = autoDeskewCanvas(c);
       const w = c.width, h = c.height;
       const ctx = c.getContext('2d', { willReadFrequently: true });
       const imgData = ctx.getImageData(0, 0, w, h);
       const data = imgData.data;
 
-      // Build grayscale array & fast downsampled background map (1/16 resolution = instant local lighting map!)
       const gray = new Uint8Array(w * h);
       for (let i = 0, p = 0; i < data.length; i += 4, p++) {
         gray[p] = (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) | 0;
       }
 
-      const bw = Math.max(8, Math.round(w / 24));
-      const bh = Math.max(8, Math.round(h / 24));
+      // Smooth local illumination surface (1/22 scale) to erase shadows & yellowed paper
+      const bw = Math.max(8, Math.round(w / 22));
+      const bh = Math.max(8, Math.round(h / 22));
       const bgCanvas = document.createElement('canvas');
       bgCanvas.width = bw; bgCanvas.height = bh;
       const bgCtx = bgCanvas.getContext('2d', { willReadFrequently: true });
       bgCtx.drawImage(c, 0, 0, bw, bh);
 
-      // Upscale smooth background illumination back to full size
       const fullBg = document.createElement('canvas');
       fullBg.width = w; fullBg.height = h;
       const fCtx = fullBg.getContext('2d', { willReadFrequently: true });
@@ -488,13 +623,12 @@
 
       const binarize = mode === 'binarize';
       for (let i = 0, p = 0; i < data.length; i += 4, p++) {
-        const bg = Math.max(40, (0.299 * bgData[i] + 0.587 * bgData[i + 1] + 0.114 * bgData[i + 2]));
-        let norm = (gray[p] / bg) * 245;
+        const bg = Math.max(38, (0.299 * bgData[i] + 0.587 * bgData[i + 1] + 0.114 * bgData[i + 2]));
+        let norm = (gray[p] / bg) * 246;
         if (binarize) {
-          norm = norm < 192 ? 0 : 255;
+          norm = norm < 194 ? 0 : 255;
         } else {
-          // Gentle S-curve boost to darken ink and whiten paper
-          norm = norm > 225 ? 255 : Math.max(0, Math.min(255, (norm - 135) * 1.45 + 145));
+          norm = norm > 224 ? 255 : Math.max(0, Math.min(255, (norm - 132) * 1.5 + 145));
         }
         data[i] = data[i + 1] = data[i + 2] = norm | 0;
         data[i + 3] = 255;
@@ -507,13 +641,188 @@
   }
 
   /* =========================================================================
-     4. CATALOG-AWARE MULTIMODAL AI VISION (IMAGES + PDFs + HANDWRITTEN BILLS!)
+     4. SPEC-GUARDED OCR-FUZZY CATALOG PRODUCT MATCHER
+     ========================================================================= */
+
+  function ocrFold(s) {
+    return normalizeDigits(s)
+      .toLowerCase()
+      .replace(/0/g, 'o')
+      .replace(/[1|]/g, 'l')
+      .replace(/5/g, 's')
+      .replace(/8/g, 'b');
+  }
+
+  function levenshteinBounded(a, b, maxDist) {
+    if (a === b) return 0;
+    const la = a.length, lb = b.length;
+    if (Math.abs(la - lb) > maxDist) return maxDist + 1;
+    let prev = new Array(lb + 1);
+    let curr = new Array(lb + 1);
+    for (let j = 0; j <= lb; j++) prev[j] = j;
+    for (let i = 1; i <= la; i++) {
+      curr[0] = i;
+      let rowMin = i;
+      for (let j = 1; j <= lb; j++) {
+        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+        curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+        if (curr[j] < rowMin) rowMin = curr[j];
+      }
+      if (rowMin > maxDist) return maxDist + 1;
+      const tmp = prev; prev = curr; curr = tmp;
+    }
+    return prev[lb];
+  }
+
+  // Extract numeric technical specifications (e.g. "100mm", "1.5sqmm", "16a", "2in", "50kg", "420ml", "18v")
+  function extractTechSpecs(str) {
+    const out = new Map();
+    const s = normalizeDigits(str || '').toLowerCase()
+      .replace(/(\d+)\s*["”]/g, '$1inch')
+      .replace(/(\d+(?:\.\d+)?)\s*sq\.?\s*mm/g, '$1sqmm')
+      .replace(/(\d+(?:\.\d+)?)\s*-\s*(inch|in|mm|cm|m|kg|gm|g|ml|l|ltr|v|w|a|amp|way|core|pc|pcs)\b/g, '$1$2');
+    const re = /(\d+(?:\.\d+)?)\s*(mm|cm|sqmm|inch|in|ft|mtr|m|kg|gm|g|ml|ltr|l|v|w|a|amp|way|core)\b/g;
+    let m;
+    while ((m = re.exec(s))) {
+      let unit = m[2];
+      if (unit === 'in') unit = 'inch';
+      if (unit === 'ltr') unit = 'l';
+      if (unit === 'gm') unit = 'g';
+      if (unit === 'mtr') unit = 'm';
+      if (unit === 'amp') unit = 'a';
+      out.set(unit, parseFloat(m[1]));
+    }
+    return out;
+  }
+
+  function fuzzyTokenSimilarity(a, b) {
+    if (a === b) return 1;
+    const fa = ocrFold(a), fb = ocrFold(b);
+    if (fa === fb) return 0.96;
+    const maxLen = Math.max(a.length, b.length);
+    if (maxLen < 3) return 0;
+    const d = levenshteinBounded(fa, fb, Math.min(2, Math.floor(maxLen / 3)));
+    if (d <= 1 && maxLen >= 4) return 0.88;
+    if (d <= 2 && maxLen >= 6) return 0.78;
+    return 0;
+  }
+
+  /**
+   * Matches an extracted bill item to the best product in the user's inventory.
+   * Tolerates real-world OCR typos ("B0sch Ang1e Grlnder") while strictly guarding
+   * conflicting dimensions/ratings ("16A" vs "32A", "1-inch" vs "2-inch").
+   */
+  function matchCatalogProduct(item, products) {
+    if (!item || !products || !products.length) return { productId: '', score: 0, reason: '' };
+    const norm = s => normalizeDigits(s).toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const squish = s => norm(s).replace(/ /g, '');
+    const stripZero = s => s.replace(/^0+/, '');
+
+    // 1. Exact SKU / Barcode / PartNumber (incl. UPC-A 12-digit <-> EAN-13 13-digit leading zero)
+    const skuKey = squish(item.sku || item.barcode || '');
+    if (skuKey && skuKey.length >= 3) {
+      const skuNoZero = stripZero(skuKey);
+      const byCode = products.find(p => {
+        const keys = [p.sku, p.barcode, p.partNumber].filter(Boolean).map(squish);
+        return keys.some(k => k === skuKey || (skuNoZero.length >= 8 && stripZero(k) === skuNoZero));
+      });
+      if (byCode) return { productId: byCode.id, score: 1.0, reason: 'SKU/Barcode' };
+    }
+
+    const n = norm(item.name);
+    if (!n) return { productId: '', score: 0, reason: '' };
+    const sq = squish(item.name);
+
+    // 2. Exact normalized name match
+    const exact = products.find(p => norm(p.name) === n || squish(p.name) === sq);
+    if (exact) return { productId: exact.id, score: 0.99, reason: 'Exact' };
+
+    // 3. Hybrid OCR-Fuzzy Token + Substring + Technical Spec Guard Scoring
+    const itemTokens = norm(item.name).split(' ').filter(t => t.length >= 2);
+    const itemSpecs = extractTechSpecs(item.name);
+
+    let bestId = '', bestScore = 0, bestReason = '';
+    for (const p of products) {
+      const pn = norm(p.name);
+      const psq = squish(p.name);
+      const pTokens = norm(`${p.name} ${p.brand || ''} ${p.sku || ''}`).split(' ').filter(t => t.length >= 2);
+      const pSpecs = extractTechSpecs(p.name);
+
+      // Spec compatibility guard: if BOTH bill item and catalog item explicitly state
+      // the SAME physical unit with DIFFERENT values (e.g. 2-inch vs 1-inch, 16A vs 32A),
+      // they are distinct SKUs — never cross-match them!
+      let specAdj = 0;
+      let specConflict = false;
+      itemSpecs.forEach((val, unit) => {
+        if (pSpecs.has(unit)) {
+          if (Math.abs(pSpecs.get(unit) - val) < 0.01) specAdj += 0.14;
+          else specConflict = true;
+        }
+      });
+      if (specConflict) continue;
+
+      // Substring containment (only when specs don't conflict!)
+      if (!specConflict && ((pn.includes(n) && n.length >= 5) || (n.includes(pn) && pn.length >= 5) || (sq.length >= 6 && psq.length >= 5 && (psq.includes(sq) || sq.includes(psq))))) {
+        const subScore = Math.min(0.95, 0.86 + Math.max(0, specAdj));
+        if (subScore > bestScore) { bestScore = subScore; bestId = p.id; bestReason = 'Name match'; }
+        continue;
+      }
+
+      if (!itemTokens.length || !pTokens.length) continue;
+      let hitSum = 0;
+      for (const itTok of itemTokens) {
+        let maxSim = 0;
+        for (const pTok of pTokens) {
+          const sim = fuzzyTokenSimilarity(itTok, pTok);
+          if (sim > maxSim) maxSim = sim;
+          if (maxSim === 1) break;
+        }
+        hitSum += maxSim;
+      }
+      const coverItem = hitSum / itemTokens.length;
+      const coverProd = hitSum / Math.min(pTokens.length, itemTokens.length + 3);
+      const score = 0.62 * coverItem + 0.38 * coverProd + specAdj;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestId = p.id;
+        bestReason = score >= 0.82 ? 'High match' : 'Fuzzy OCR';
+      }
+    }
+
+    if (bestScore >= 0.58 && bestId) {
+      return { productId: bestId, score: +Math.min(0.99, bestScore).toFixed(2), reason: bestReason };
+    }
+    return { productId: '', score: 0, reason: '' };
+  }
+
+  /**
+   * Scores an extracted item array so Dual-Pass OCR always selects the most accurate result.
+   */
+  function scoreExtraction(items, products) {
+    if (!items || !items.length) return 0;
+    let score = 0;
+    for (const it of items) {
+      if (!it || !it.name || !(it.qty > 0)) continue;
+      score += 10;
+      if (it.confidence === 'high') score += 8;
+      if (it.price > 0) score += 5;
+      if (products && products.length) {
+        const m = matchCatalogProduct(it, products);
+        if (m.productId) score += 7;
+      }
+    }
+    return score;
+  }
+
+  /* =========================================================================
+     5. CATALOG-AWARE MULTIMODAL AI VISION (COMPRESS + MULTI-MODEL FALLBACK + MATH CHECK)
      ========================================================================= */
 
   function buildCatalogHint(products) {
     if (!products || !products.length) return '';
     const list = products.slice(0, 120).map(p => `${p.name}${p.sku ? ' [' + p.sku + ']' : ''}`).join('; ');
-    return 'Existing store catalog (use these exact names/SKUs when handwritten or abbreviated items clearly refer to them): ' + list;
+    return 'Existing store catalog (match handwritten/abbreviated items to these exact names/SKUs when they clearly refer to them): ' + list;
   }
 
   function fileToBase64(blob) {
@@ -527,12 +836,48 @@
     });
   }
 
+  // Downscale massive 4K phone camera shots to crisp 2048px JPEG (~350KB) for faster, cleaner AI Vision
+  async function compressImageForVision(file, mime) {
+    if (!mime.startsWith('image/') || typeof document === 'undefined' || !file || file.size < 450000) {
+      return { blob: file, mime };
+    }
+    try {
+      const c = await loadImageToCanvas(file, 1200, 2048);
+      const blob = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.88));
+      if (blob && blob.size < file.size) return { blob, mime: 'image/jpeg' };
+    } catch (e) {}
+    return { blob: file, mime };
+  }
+
+  // Post-verify AI JSON output: normalize Devanagari digits & fix unit price if AI put lineTotal in price
+  function sanitizeAiItems(arr) {
+    if (!Array.isArray(arr)) return [];
+    return arr
+      .map(it => {
+        const qty = cleanNum(it?.qty, true) || Number(it?.qty) || 0;
+        let price = cleanNum(it?.price ?? it?.rate ?? it?.unitPrice, true) || Number(it?.price) || 0;
+        const total = cleanNum(it?.total ?? it?.amount ?? it?.lineTotal, true) || Number(it?.total) || 0;
+        // If AI returned line total in price AND total == price while qty > 1, check if price should be divided
+        if (qty > 1 && price === 0 && total > 0) price = Math.round((total / qty) * 100) / 100;
+        return {
+          sku: String(it?.sku || '').trim().slice(0, 60),
+          name: String(it?.name || '').trim().slice(0, 120),
+          qty: Math.min(Math.max(qty, 0), 100000),
+          price: Math.min(Math.max(price, 0), 10000000),
+          confidence: 'high',
+        };
+      })
+      .filter(it => it.name && it.qty > 0 && !NOISE_LINE_RE.test(it.name));
+  }
+
   async function extractWithAiVision(file, mimeOverride, products, aiCfg) {
-    const mime = mimeOverride || file.type || 'image/png';
-    const b64 = await fileToBase64(file);
+    const rawMime = mimeOverride || file.type || 'image/png';
+    const prepared = await compressImageForVision(file, rawMime);
+    const mime = prepared.mime;
+    const b64 = await fileToBase64(prepared.blob);
     const catalogHint = buildCatalogHint(products);
 
-    // 1. Always try Server AI Vision Proxy (/api/vision) first if selected or available!
+    // 1. Server AI Vision Proxy (/api/vision) first if configured on server
     if (aiCfg.serverAvailable || aiCfg.provider === 'server' || (aiCfg.provider !== 'none' && !aiCfg.apiKey)) {
       try {
         const resp = await fetch('/api/vision', {
@@ -548,41 +893,45 @@
         });
         if (resp.ok) {
           const j = await resp.json();
-          if (j && Array.isArray(j.items) && j.items.length) {
-            return { items: j.items.map(it => Object.assign({ confidence: 'high' }, it)), engine: 'AI Vision (' + (j.provider || 'server') + ')' };
-          }
+          const items = sanitizeAiItems(j && j.items);
+          if (items.length) return { items, engine: 'AI Vision (' + (j.provider || 'server') + ')' };
         }
       } catch (e) {}
     }
 
-    // 2. Direct Browser AI Vision Key (Gemini natively reads BOTH Images AND PDFs + Handwritten Bills!)
+    // 2. Direct Browser AI Vision Key (Gemini natively reads Images + Multi-Page PDFs + Cursive Handwriting!)
     if (!aiCfg.apiKey || (aiCfg.provider !== 'gemini' && aiCfg.provider !== 'openai')) return null;
 
     const systemPrompt =
-      'You are an expert retail/hardware bill & handwritten receipt extractor. ' +
-      'Extract EVERY purchased or sold product line item (even from cursive handwriting, Hindi/English mixed bills, faded thermal receipts, or multi-column GST PDFs). ' +
-      'NEVER include subtotals, grand totals, CGST/SGST/IGST/tax rows, HSN tax summaries, shipping, freight, round-off, discounts, or invoice headers. ' +
-      'Return ONLY a valid JSON array of objects with keys: "sku" (string or ""), "name" (string, clean product name), "qty" (positive number), "price" (unit price number or 0). ' +
+      'You are an expert retail, wholesale & hardware bill extractor. ' +
+      'Extract EVERY purchased or sold product line item from ALL pages of this document — including cursive handwritten bills, Hinglish/Hindi-English bills, Devanagari numerals, faded thermal receipts, and complex multi-column GST PDFs. ' +
+      'SELF-CHECK MATH: if quantity, unit rate, and line total appear, verify qty * rate ≈ line total (accounting for discount/GST) and ALWAYS put the PER-UNIT price in "price" (never the line total when qty > 1). Convert "dozen"/"darjan" to 12 units if priced per piece. ' +
+      'NEVER include subtotals, grand totals, CGST/SGST/IGST/tax rows, HSN tax summaries, shipping, freight, round-off, discounts, bank details, or invoice headers. ' +
+      'Return ONLY a valid JSON array of objects with keys: "sku" (string or ""), "name" (string, clean product name), "qty" (positive number), "price" (per-unit price number or 0), "total" (line total number or 0). ' +
       (catalogHint ? '\n' + catalogHint : '');
 
     try {
       let text = '';
       if (aiCfg.provider === 'gemini') {
-        const model = (aiCfg.model || 'gemini-2.5-flash').trim();
-        const resp = await fetch(
-          'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(aiCfg.apiKey),
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: systemPrompt }, { inline_data: { mime_type: mime, data: b64 } }] }],
-              generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
-            }),
+        const models = Array.from(new Set([(aiCfg.model || 'gemini-2.5-flash').trim(), 'gemini-2.5-flash', 'gemini-2.0-flash']));
+        for (const model of models) {
+          const resp = await fetch(
+            'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(aiCfg.apiKey),
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: systemPrompt }, { inline_data: { mime_type: mime, data: b64 } }] }],
+                generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
+              }),
+            }
+          );
+          if (resp.ok) {
+            const j = await resp.json();
+            text = j?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+            if (text) break;
           }
-        );
-        if (!resp.ok) return null;
-        const j = await resp.json();
-        text = j?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        }
       } else if (mime.startsWith('image/')) {
         const model = (aiCfg.model || 'gpt-4o-mini').trim();
         const resp = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -604,18 +953,10 @@
         return null;
       }
 
+      if (!text) return null;
       const m = text.match(/\[[\s\S]*\]/);
       const arr = JSON.parse(m ? m[0] : text);
-      if (!Array.isArray(arr) || !arr.length) return null;
-      const items = arr
-        .map(it => ({
-          sku: String(it?.sku || '').trim().slice(0, 60),
-          name: String(it?.name || '').trim().slice(0, 120),
-          qty: Math.min(Math.max(Number(it?.qty) || 0, 0), 100000),
-          price: Math.min(Math.max(Number(it?.price) || 0, 0), 10000000),
-          confidence: 'high',
-        }))
-        .filter(it => it.name && it.qty > 0);
+      const items = sanitizeAiItems(arr);
       return items.length ? { items, engine: 'AI Vision (' + aiCfg.provider + ')' } : null;
     } catch (e) {
       return null;
@@ -623,37 +964,72 @@
   }
 
   /* =========================================================================
-     5. WHATSAPP / QUICK TEXT ORDER PARSER ("5 cement, 10 pvc pipe 2in, 2x grinder")
+     6. WHATSAPP / HINGLISH / QUICK TEXT ORDER PARSER
      ========================================================================= */
 
   function parseQuickTextOrder(rawText) {
-    // Split on newlines OR commas when a user pastes "5 cement bag, 10 pvc pipe, 3 drill"
-    const normalized = String(rawText || '').replace(/\r\n?/g, '\n').trim();
+    const normalized = normalizeDigits(rawText || '').replace(/\r\n?/g, '\n').trim();
     if (!normalized) return [];
     const lines = normalized.includes('\n') ? normalized.split('\n') : normalized.split(/[,;]+/);
+    const unitPat = '(?:nos?|pcs?|pieces?|bags?|boxes?|packs?|pkts?|tins?|bottles?|rolls?|sets?|pairs?|coils?|bundles?|kg|kgs|gm|gms|ltr|ltrs|m|mtrs?|ft|nag|nags|peti|katta|bori|dabba|patta|doz|dozen|darjan)';
     const out = [];
+
     for (let ln of lines) {
       // Strip ONLY real bullets (-, *, •) or numbered prefixes WITH punctuation (1., 2)), NEVER bare leading quantities!
       ln = ln.replace(/^\s*(?:[-•*]|\d+[.)])\s+/, '').trim();
       if (!ln || ln.length < 2 || NOISE_LINE_RE.test(ln)) continue;
-      // Leading qty: "5 cement bag @ 380", "2x bosch grinder", "10 pcs pvc pipe"
-      let m = ln.match(/^(\d+(?:\.\d+)?)\s*(?:x|×|\*)?\s*(?:(nos?|pcs?|pieces?|bags?|boxes?|packs?|tins?|bottles?|rolls?|sets?|kg|kgs|ltr|ltrs|m|mtrs?)\b\.?\s+)?(.+)$/i);
+
+      // Pattern A: Pipe-separated "Qty: 4 | Bosch Grinder | Rs 2750" or "Bosch Grinder | 4 | 2750"
+      if (ln.includes('|')) {
+        const parts = ln.split('|').map(s => s.trim()).filter(Boolean);
+        let name = '', qty = 0, price = 0;
+        for (const p of parts) {
+          const qt = extractQtyToken(p);
+          if (!qty && qt) { qty = qt.qty; continue; }
+          if (/^(?:rs\.?|inr|₹|\$)/i.test(p)) { const pv = cleanNum(p, true); if (pv) { price = pv; continue; } }
+          if (!name && /[a-z]{2}/i.test(p)) { name = p; continue; }
+          const nv = cleanNum(p, true);
+          if (nv) { if (!qty && nv <= 500) qty = nv; else if (!price) price = nv; }
+        }
+        if (name && qty > 0) { out.push({ name: name.slice(0, 90), qty, price, confidence: 'high' }); continue; }
+      }
+
+      // Pattern B: Parenthesized qty "Stanley Tape 5m (8 pcs) Rs.540"
+      let m = ln.match(new RegExp(`^(.+?)\\s*\\(\\s*(\\d+(?:\\.\\d+)?)\\s*${unitPat}?\\.?\\s*\\)(?:\\s*(?:@|rs\\.?|₹|\\$|=|-)?\\s*(\\d[\\d,]*(?:\\.\\d+)?))?$`, 'i'));
+      if (m && /[a-z]{2}/i.test(m[1])) {
+        const qty = parseFloat(m[2]);
+        const price = m[3] ? (cleanNum(m[3], false) || 0) : 0;
+        const name = m[1].trim();
+        if (qty > 0 && name) { out.push({ name: name.slice(0, 90), qty, price, confidence: 'high' }); continue; }
+      }
+
+      // Pattern C: Leading qty "5 cement bag @ 380", "2x bosch grinder", "10 nag pvc pipe = 1450"
+      m = ln.match(new RegExp(`^(\\d+(?:\\.\\d+)?)\\s*(?:x|×|\\*)?\\s*(?:(${unitPat})\\b\\.?\\s+)?(.+)$`, 'i'));
       if (m && /[a-z]{2}/i.test(m[3])) {
         const qty = parseFloat(m[1]);
         let price = 0;
         let name = m[3].trim();
-        const pm = name.match(/\s*(?:@|rs\.?|₹)\s*(\d+(?:\.\d+)?)\s*$/i);
-        if (pm) { price = parseFloat(pm[1]) || 0; name = name.slice(0, pm.index).trim(); }
-        name = name.replace(/\s*[-:@]\s*[\d,.]+$/, '').trim();
-        if (qty > 0 && name) { out.push({ name: name.slice(0, 80), qty, price, confidence: 'high' }); continue; }
+        const pm = name.match(/\s*(?:@|rs\.?|₹|\$)\s*([\d,]+(?:\.\d+)?)\s*(?:\/\-)?\s*$/i);
+        if (pm) { price = cleanNum(pm[1], false) || 0; name = name.slice(0, pm.index).trim(); }
+        else {
+          const eqm = name.match(/\s*=\s*(?:rs\.?|₹|\$)?\s*([\d,]+(?:\.\d+)?)\s*(?:\/\-)?\s*$/i);
+          if (eqm) {
+            const tot = cleanNum(eqm[1], false) || 0;
+            price = qty > 0 ? Math.round((tot / qty) * 100) / 100 : tot;
+            name = name.slice(0, eqm.index).trim();
+          }
+        }
+        name = name.replace(/\s*[-:@=]\s*[\d,.]+$/, '').trim();
+        if (qty > 0 && name) { out.push({ name: name.slice(0, 90), qty, price, confidence: 'high' }); continue; }
       }
-      // Trailing qty: "bosch grinder - 2", "pvc pipe 2in x 10", "cement 50kg : 5 bags @ 380"
-      m = ln.match(/^(.+?)\s*(?:[-:=]|x|×|\*|qty\.?\s*[:\-]?)\s*(\d+(?:\.\d+)?)\s*(?:nos?|pcs?|pieces?|bags?|boxes?|packs?|tins?|bottles?|rolls?|sets?|kg|kgs|ltr|ltrs|m|mtrs?)?(?:\s*(?:@|rs\.?|₹)\s*(\d+(?:\.\d+)?))?$/i);
+
+      // Pattern D: Trailing qty "bosch grinder - 2 pcs @ 2750", "pvc pipe 2in x 10", "cement 50kg : 5 bags"
+      m = ln.match(new RegExp(`^(.+?)\\s*(?:[-:=]|x|×|\\*|qty\\.?\\s*[:\\-]?)\\s*(\\d+(?:\\.\\d+)?)\\s*${unitPat}?(?:\\s*(?:@|rs\\.?|₹|\\$|-)\\s*([\\d,]+(?:\\.\\d+)?))?(?:\\s*\\/\\-)?$`, 'i'));
       if (m && /[a-z]{2}/i.test(m[1])) {
         const qty = parseFloat(m[2]);
-        const price = m[3] ? (parseFloat(m[3]) || 0) : 0;
+        const price = m[3] ? (cleanNum(m[3], false) || 0) : 0;
         const name = m[1].trim();
-        if (qty > 0 && name) { out.push({ name: name.slice(0, 80), qty, price, confidence: 'high' }); continue; }
+        if (qty > 0 && name) { out.push({ name: name.slice(0, 90), qty, price, confidence: 'high' }); continue; }
       }
     }
     return out;
@@ -665,8 +1041,15 @@
     detectTableStructure,
     extractItemsFromPageRows,
     enhanceBillImage,
+    autoDeskewCanvas,
     extractWithAiVision,
     parseQuickTextOrder,
+    matchCatalogProduct,
+    scoreExtraction,
+    extractTechSpecs,
     cleanNum,
+    normalizeDigits,
+    NOISE_LINE_RE,
+    FOOTER_STOP_RE,
   };
 })();

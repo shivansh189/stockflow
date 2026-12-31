@@ -856,6 +856,7 @@ function renderStock() {
       <span class="kbd-hint">/</span>
     </div>
     <div class="toolbar-right">
+      <button class="btn btn-sm" data-action="scan-open" data-context="stock" title="Find product by scanning QR or barcode"><span class="ic">${IC.scan}</span> Scan QR</button>
       <button class="btn btn-sm btn-soft-success" data-action="goto-add-bill"><span class="ic">${IC.plus}</span> Bill In</button>
       <button class="btn btn-sm btn-soft-danger" data-action="goto-deduct-bill"><span class="ic">${IC.minus}</span> Bill Out</button>
       <button class="btn btn-sm" data-action="stock-export-csv" title="Export inventory to CSV"><span class="ic">${IC.download}</span> CSV</button>
@@ -1573,7 +1574,7 @@ async function runBillAnalysis(file, mode, opts) {
     if (isImage) {
       billMeta.kind = 'image';
       const pass1Mode = opts.highContrast ? 'binarize' : 'soft';
-      setBillStatus(opts.highContrast ? 'High-Contrast Shadow Removal OCR…' : 'Enhancing lighting & reading bill image…');
+      setBillStatus(opts.highContrast ? 'Auto-deskewing & running High-Contrast OCR…' : 'Auto-deskewing, flattening shadows & reading bill…');
       const o = await ocrToRows(file, setBillProgress, null, pass1Mode);
       text = o.text; rowsBox = o.rows;
       if (window.BillEngine && rowsBox && rowsBox.length) {
@@ -1581,20 +1582,24 @@ async function runBillAnalysis(file, mode, opts) {
       }
       engineTag = opts.highContrast ? 'High-Contrast OCR' : 'Local OCR · 2D Table';
 
-      // Auto Dual-Pass Retry: if Pass 1 ('soft') found 0 items, retry with adaptive shadow-removal binarization!
-      if (!engineItems.length && !opts.highContrast) {
-        const legacyTry = (rowsBox && rowsBox.length) ? parseBillRows(rowsBox) : [];
-        const textTry = legacyTry.length ? legacyTry : parseBillItems(text);
-        if (!textTry.length) {
-          setBillStatus('Retrying with High-Contrast Shadow Removal…');
+      // Score-based Intelligent Dual-Pass Retry: if Pass 1 has 0 items OR low confidence/score,
+      // run Pass 2 (adaptive shadow-removal binarization) and keep whichever pass scores HIGHER!
+      if (!opts.highContrast) {
+        const cand1 = engineItems.length ? engineItems : ((rowsBox && rowsBox.length) ? parseBillRows(rowsBox) : []);
+        const best1 = cand1.length ? cand1 : parseBillItems(text);
+        const hiCount1 = best1.filter(x => x.confidence === 'high').length;
+        const score1 = (window.BillEngine && BillEngine.scoreExtraction) ? BillEngine.scoreExtraction(best1, state.products) : (best1.length * 10);
+        if (!best1.length || (hiCount1 < 2 && score1 < 32)) {
+          setBillStatus('Running Pass 2 (High-Contrast Shadow Removal) for higher accuracy…');
           setBillProgress(55, 'Pass 2: High-contrast shadow removal…');
           const o2 = await ocrToRows(file, setBillProgress, null, 'binarize');
           const e2 = (window.BillEngine && o2.rows && o2.rows.length) ? (BillEngine.extractItemsFromPageRows(o2.rows, null).items || []) : [];
           const l2 = e2.length ? e2 : ((o2.rows && o2.rows.length) ? parseBillRows(o2.rows) : []);
-          const t2 = l2.length ? l2 : parseBillItems(o2.text);
-          if (t2.length) {
+          const best2 = l2.length ? l2 : parseBillItems(o2.text);
+          const score2 = (window.BillEngine && BillEngine.scoreExtraction) ? BillEngine.scoreExtraction(best2, state.products) : (best2.length * 10);
+          if (score2 > score1) {
             text = o2.text; rowsBox = o2.rows; engineItems = e2;
-            engineTag = 'High-Contrast OCR (Pass 2)';
+            engineTag = 'High-Contrast OCR (Best Pass)';
           }
         }
       }
@@ -1609,12 +1614,19 @@ async function runBillAnalysis(file, mode, opts) {
       rows = parseCsvRows(await file.text());
     } else if (ext === 'xlsx' || ext === 'xls') {
       billMeta.kind = 'spreadsheet';
-      setBillStatus('Reading spreadsheet…');
+      setBillStatus('Reading spreadsheet (scanning all sheets)…');
       await loadScriptOnce('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js', 'XLSX', 'https://unpkg.com/xlsx@0.18.5/dist/xlsx.full.min.js');
       const buf = await file.arrayBuffer();
       const wb = window.XLSX.read(buf, { type: 'array' });
-      const ws = wb.Sheets[wb.SheetNames[0]];
-      rows = window.XLSX.utils.sheet_to_json(ws, { header: 1, blankrows: false, defval: '' });
+      let bestRows = [], bestCount = -1;
+      for (const sheetName of (wb.SheetNames || []).slice(0, 8)) {
+        const ws = wb.Sheets[sheetName];
+        if (!ws) continue;
+        const sRows = window.XLSX.utils.sheet_to_json(ws, { header: 1, blankrows: false, defval: '' });
+        const sItems = mapSheetRows(sRows);
+        if (sItems.length > bestCount) { bestCount = sItems.length; bestRows = sRows; }
+      }
+      rows = bestRows;
     } else {
       throw new Error('Unsupported file — use a bill photo, PDF, Excel (xlsx/xls) or CSV');
     }
@@ -1709,13 +1721,20 @@ function clusterWordsToRows(words) {
 
 function makeOcrWorker(onProgress) {
   return loadScriptOnce('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.0/dist/tesseract.min.js', 'Tesseract', 'https://unpkg.com/tesseract.js@5.1.0/dist/tesseract.min.js')
-    .then(function () {
-      return window.Tesseract.createWorker('eng', 1, {
+    .then(async function () {
+      const worker = await window.Tesseract.createWorker('eng', 1, {
         logger: m => {
           if (m.status === 'recognizing text' && onProgress) onProgress(10 + (m.progress || 0) * 70, 'Reading text — ' + Math.round((m.progress || 0) * 100) + '%');
           else if (onProgress) onProgress(10, m.status === 'loading tesseract core' ? 'Loading engine…' : 'Preparing — ' + m.status);
         },
       });
+      try {
+        // PSM 4 (variable-size column/receipt rows) + preserve_interword_spaces dramatically improves invoice table alignment!
+        if (worker && worker.setParameters) {
+          await worker.setParameters({ tessedit_pageseg_mode: '4', preserve_interword_spaces: '1' });
+        }
+      } catch (e) {}
+      return worker;
     });
 }
 
@@ -1960,16 +1979,32 @@ function mapSheetRows(rows) {
     for (let i = 1; i < nums.length; i++) if (nums[i] !== nums[i - 1] + 1) return false;
     return true;
   };
-  // header row: first row with >= 2 weighty keyword hits
+  // header row: scan up to 40 rows (handles Tally/Busy Excel exports with 20+ banner rows!) + merge 2-row wrapped headers
   let hdrIdx = -1, header = null;
-  for (let i = 0; i < Math.min(rows.length, 12); i++) {
+  for (let i = 0; i < Math.min(rows.length, 40); i++) {
     const cells = rows[i].map(c => String(c == null ? '' : c).toLowerCase().trim());
     let hits = 0, hasName = false;
     cells.forEach(c => {
       if (!c) return;
       Object.keys(KW).forEach(k => { if (KW[k].some(w => c === w || c.indexOf(w) >= 0)) { hits++; if (k === 'name') hasName = true; } });
     });
-    if (hits >= 2 && hasName) { hdrIdx = i; header = cells; break; }
+    if (hits >= 2 && hasName) {
+      hdrIdx = i;
+      header = cells.slice();
+      // Merge 2nd wrapped header line if it has header keywords and no data numbers
+      if (i + 1 < rows.length) {
+        const nxt = rows[i + 1].map(c => String(c == null ? '' : c).toLowerCase().trim());
+        const nxtHasVal = nxt.some(c => /\d[.,]\d{2}/.test(c) || /^\d{5,}$/.test(c));
+        const nxtHits = nxt.filter(c => c && Object.keys(KW).some(k => KW[k].some(w => c === w || c.indexOf(w) >= 0))).length;
+        if (!nxtHasVal && nxtHits >= 1) {
+          for (let ci = 0; ci < Math.max(header.length, nxt.length); ci++) {
+            header[ci] = ((header[ci] || '') + ' ' + (nxt[ci] || '')).trim();
+          }
+          hdrIdx = i + 1;
+        }
+      }
+      break;
+    }
   }
   let col;
   if (header) {
@@ -2033,7 +2068,8 @@ function mapSheetRows(rows) {
     const r = rows[i].map(c => String(c == null ? '' : c).trim());
     const name = col.name >= 0 ? r[col.name] : r[0];
     if (!name || !/[a-z]/i.test(name) || isDateStr(name)) continue;
-    if (/^(total|subtotal|grand|amount|bill no|invoice)/i.test(name)) continue;
+    if (items.length > 0 && /^(?:sub\s*[-]?\s*total|grand\s*total|invoice\s*total|net\s*(?:amount|payable)|total\b|hsn[\s\/]*summary|tax\s*summary)/i.test(name)) break;
+    if (/^(?:total\b|sub\s*total|grand\s*total|amount\s*in\s*words|bill\s*no|invoice\s*no|cgst\b|sgst\b|igst\b|round\s*off)/i.test(name)) continue;
     if (header && name === header[col.name]) continue;     // repeated header row
     let qty = col.qty >= 0 ? parseNum(r[col.qty]) : 0;
     if (!qty) qty = 1;
@@ -2059,16 +2095,22 @@ function mapSheetRows(rows) {
    Reads rows of positioned words like a human looks at a bill:
    names on the left, qty in the middle, amount on the right. */
 
-const BILL_SKIP_RE = /\b(gst\s*invoice|tax\s*invoice|invoice|bill\s*no|date|gstin|phone|mobile|tel|address|thank|subtotal|sub\s*total|cgst|sgst|igst|utgst|gst|grand\s*total|total|round\s*off|amount\s*in\s*words|declared|assertion|novelty|hereby|subject|cashier|salesman|customer|buyer|consignee|bill\s*to|ship\s*to|delivery\s*note|delivery\s*charge|shipping|packing|service\s*charge|order\s*no|p\.?o\.?\s*no|hsn|sac|discount|refund|paid|balance|due|credit|debit|previous\s*balance|carried|page|scanned|original|supervisor|manager|proprietor|verified|checked|goods\s*once|terms|description|taxable|freight|round|rupees?|in\s*words|e\.?&\.?o\.?e|transport|vehicle|eway|payable|tender|cash|upi|neft|imps|cheque|online|visa|mastercard|change\s+due|bank\s+name|bank\s+details|ifsc|a\/?c\s*no|jurisdiction|place\s+of\s+supply|email|www|pan\s*no|state\s*code|courier|lorry|challan|dispatch|despatch|weigh|signature|authori[sz]ed|signatory|sales\s*tax|\bvat\b|\bcess\b|\btax\b)\b/i;
-const BILL_STOP_RE = /^(?:sub\s*[-]?\s*total\b|grand\s+total\b|invoice\s+total\b|net\s+(?:amount|total|payable)\b|total\b|calculation\s+summary\b|tax\s+amount\s+breakdown\b|hsn[\s\-]*summary\b|amount\s+in\s+words\b|bank\s+details\b|terms\s*(?:&|and)\s*conditions\b)/i;
-const BILL_UNIT_WORDS = /^(nos?|no\.?|pcs?|pieces?|units?|box(?:es)?|packs?|pkts?|bags?|tins?|cans?|drums?|bottles?|btl|sets?|pairs?|sheets?|strips?|cartons?|ctn|quantities|ltrs?|litres?|liters?|ml|kgs?|gms?|grams?|metres?|meters?|mtrs?|ft|feet|dozen|rolls?|bundles?|coil|coils|lengths?)$/i;
-const BILL_CURR_WORDS = /^(rs\.?|inr|₹|\$)$/i;
+// Precision metadata/footer filter: NEVER deletes real products like "Bosch GST 650 Jigsaw",
+// "Round Head Screw", "Packing Tape", "Total Quartz Oil", "Wheel Balance Weight", "Mobile Holder", "Online UPS"
+const BILL_SKIP_RE = /(?:\b(?:gst\s*invoice|tax\s*invoice|proforma\s*invoice|retail\s*invoice|cash\s*memo|gstin|thank\s*you|subtotal|sub\s*total|cgst|sgst|igst|utgst|grand\s*total|round(?:ed)?\s*off|amount\s*(?:chargeable\s+)?in\s*words|declared|hereby|subject\s*to\s+[a-z]+\s+jurisdiction|customer\s*(?:name|signature|gst)|buyer\s*(?:order|name)|consignee|bill\s*to|ship\s*to|sold\s*to|delivery\s*note|delivery\s*charge|shipping\s*(?:charge|fee)?|packing\s*charges?|service\s*charge|order\s*no|p\.?o\.?\s*no|hsn\s*(?:code|summary|\/sac)|sac\s*code|amount\s*paid|previous\s*balance|balance\s*due|carried\s*forward|page\s+\d+\s+of\s+\d+|original\s+for\s+recipient|duplicate\s+for\s+transporter|goods\s*once|terms\s*(?:&|and)\s*conditions|taxable\s*val(?:ue)?|freight\s*(?:charge)?|rupees?\s+[a-z]+\s+only|vehicle\s*no|e-?way\s*bill|net\s*payable|cash\s*(?:paid|tendered|received)|visa\s*tend|mastercard|change\s+due|bank\s+name|bank\s+details|ifsc|a\/?c\s*no|jurisdiction|place\s+of\s+supply|state\s*code|lorry\s*no|challan\s*no|dispatch\s*doc|despatch\s*doc|authori[sz]ed\s*signatory|sales\s*tax)\b|\b(?:invoice|bill)\s*(?:no\.?|num|#|:)|\b(?:date|dated|pan|cin|phone|mobile|tel|address|cashier|salesman|transport|email|branch|destination)\s*(?:no\.?|:)|\b(?:buyer)\s*\(|\b(?:discount|refund)\s*(?:total|amt|:)|\bwww\.|e\.?&\.?o\.?e|^\s*(?:gst|vat|cess|tax|total)\s*(?:\(\s*\d+(?:\.\d+)?\s*%\s*\)|\d+(?:\.\d+)?\s*%|@|\s*:|$))/i;
+const BILL_STOP_RE = /^(?:sub\s*[-]?\s*total\b|grand\s+total\b|invoice\s+total\b|bill\s+total\b|net\s+(?:amount|total|payable)\b|total\s*(?:[:=\-]|amount|qty|quantity|taxable|value|invoice|rs\.?|inr|₹|\$|\d|$)|calculation\s+summary\b|tax\s+(?:amount\s+)?breakdown\b|hsn(?:\/sac)?[\s\-]*summary\b|amount\s+(?:chargeable\s+)?in\s+words\b|bank\s+details\b|terms\s*(?:&|and)\s*conditions\b)/i;
+const BILL_UNIT_WORDS = /^(nos?|no\.?|pcs?|pieces?|units?|box(?:es)?|packs?|pkts?|bags?|tins?|cans?|drums?|bottles?|btl|jars?|sets?|pairs?|sheets?|strips?|cartons?|ctns?|quantities|ltrs?|litres?|liters?|ml|kgs?|gms?|grams?|metres?|meters?|mtrs?|ft|feet|rft|sqft|sqmt|dozen|doz|dz|darjan|rolls?|bundles?|bdl|coil|coils|lengths?|rods?|nag|nags|peti|katta|bori|dabba|patta)$/i;
+const BILL_CURR_WORDS = /^(rs\.?|inr|₹|\$|€|£|aed)$/i;
 const BILL_MRP_TOKEN_RE = /^(m\.?r\.?p\.?)[:.=]?$/i;
 const BILL_MRP_RE = /(?:m\.?r\.?p\.?)\s*[:=]?\s*(?:₹|rs\.?|inr|\$)?\s*([\d,]+(?:\.\d{1,2})?)/i;
 
-/* robust number parser — "₹1,23,450.50" / "Rs.450/-" / "1,234" → number */
+/* robust number parser — handles Indian commas, European decimals, Devanagari digits & OCR repair */
 function billParseNum(s) {
-  const str = String(s || '').replace(/[₹$₨]/g, '').replace(/^rs\.?/i, '').replace(/,/g, '').trim();
+  if (window.BillEngine && BillEngine.cleanNum) {
+    const v = BillEngine.cleanNum(s, true);
+    if (v !== null) return v;
+  }
+  const str = String(s || '').replace(/[₹$₨€£]/g, '').replace(/^rs\.?/i, '').replace(/,/g, '').trim();
   const m = str.match(/(\d+(?:\.\d+)?)/);
   return m ? parseFloat(m[1]) : 0;
 }
@@ -2140,7 +2182,7 @@ function billHeaderRole(label) {
 
 /* detect the table header row and the role of every column (Description / Qty / MRP / Rate / Amount / HSN / SKU ...) */
 function detectBillColumns(rows) {
-  for (let i = 0; i < Math.min(rows.length, 15); i++) {
+  for (let i = 0; i < Math.min(rows.length, 40); i++) {
     const raw = rows[i] || [];
     // a header row carries no values: skip rows with numbers, "MRP:450", or decimal prices.
     // (tax-rate words like "18%" are allowed inside a header)
@@ -2680,8 +2722,23 @@ function parseBillItems(text) {
   return items;
 }
 
-/* --- choose which existing stock item each parsed row belongs to (SKU + fuzzy token match) --- */
+/* --- choose which existing stock item each parsed row belongs to (OCR-Fuzzy + Spec-Guarded Matcher) --- */
 function matchExistingProducts(items) {
+  if (window.BillEngine && BillEngine.matchCatalogProduct) {
+    return items.map(it => {
+      const m = BillEngine.matchCatalogProduct(it, state.products);
+      return Object.assign({}, it, {
+        productMatch: m.productId || '',
+        matchScore: m.score || 0,
+        matchReason: m.reason || '',
+        category: it.category || '',
+        sku: it.sku || '',
+        brand: it.brand || '',
+        barcode: it.barcode || '',
+        costPrice: it.costPrice || 0,
+      });
+    });
+  }
   const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
   const squish = s => norm(s).replace(/ /g, '');
   const tokenScore = (a, b) => {
@@ -2802,13 +2859,14 @@ function renderBillItems() {
     const prod = it.productMatch ? state.products.find(p => p.id === it.productMatch) : null;
     const curr = prod ? (prod.quantity || 0) : 0;
     const q = num(it.qty) || 0;
+    const matchTag = (prod && it.matchReason) ? ` · ${esc(it.matchReason)}` : (it.confidence === 'high' ? ' · ✓ Math OK' : '');
     let impactHtml = '';
     if (isDeduct) {
       if (!prod) impactHtml = `<div class="bill-impact warn">⚠️ Pick existing product</div>`;
       else if (curr < q && !clamp) impactHtml = `<div class="bill-impact warn">❌ Short: have ${curr}, need ${q}</div>`;
-      else impactHtml = `<div class="bill-impact ok">${curr} → ${Math.max(0, curr - q)} left</div>`;
+      else impactHtml = `<div class="bill-impact ok">${curr} → ${Math.max(0, curr - q)} left${matchTag}</div>`;
     } else {
-      impactHtml = `<div class="bill-impact ok">${curr} → ${curr + q} in stock</div>`;
+      impactHtml = `<div class="bill-impact ok">${curr} → ${curr + q} in stock${matchTag}</div>`;
     }
     const sel = document.createElement('select');
     sel.className = 'bill-match';
@@ -4275,17 +4333,20 @@ function renderProfit() {
   return html;
 }
 
-/* ---------------- barcode & QR scanner (Camera + Photo Upload + Smart Payload Parser) ---------------- */
+/* ---------------- universal barcode & QR scanner (Camera + 4-Stage Photo Decoder + GS1/JSON/URL/KV) ---------------- */
 let scanCtx = 'invoice';
 let scanStream = null;
 let scanLoopId = null;
+let lastScanAt = 0;
 
 const SCAN_TITLES = {
   invoice: 'Scan Barcode / QR — Add to Bill',
+  purchase: 'Scan Barcode / QR — Add to Purchase',
   add: 'Scan Barcode / QR — Add Stock',
   deduct: 'Scan Barcode / QR — Deduct Stock',
   barcode: 'Scan Barcode / QR — Assign to Product',
   return: 'Scan Barcode / QR — Sales Return',
+  stock: 'Scan Barcode / QR — Find in Inventory',
 };
 
 function openScanModal(context) {
@@ -4301,39 +4362,55 @@ function openScanModal(context) {
 
 function scanStatus(msg) { const el = document.getElementById('scan-status'); if (el) el.textContent = msg; }
 
+function createSmartBarcodeDetector() {
+  if (!window.BarcodeDetector) return null;
+  try {
+    return new window.BarcodeDetector({
+      formats: ['qr_code', 'ean_13', 'ean_8', 'code_128', 'code_39', 'upc_a', 'upc_e', 'itf', 'codabar', 'data_matrix'],
+    });
+  } catch (e) {
+    try { return new window.BarcodeDetector(); } catch (e2) { return null; }
+  }
+}
+
 function startScanCamera() {
   stopScanCamera();
   const video = document.getElementById('scan-video');
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { scanStatus('Camera not available — upload a QR/barcode photo or type the code below'); return; }
-  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }).then(stream => {
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } }).then(stream => {
     scanStream = stream;
     video.srcObject = stream;
     video.setAttribute('playsinline', 'true');
     return video.play().then(() => {
-      if (window.BarcodeDetector) {
-        const detector = new window.BarcodeDetector();
-        scanStatus('Scanning camera… hold barcode or QR steady');
+      const detector = createSmartBarcodeDetector();
+      if (detector) {
+        scanStatus('Scanning camera (QR + EAN-13 + Code-128 + Code-39)…');
         scanLoopId = setInterval(() => {
-          if (!scanStream) return;
+          if (!scanStream || Date.now() - lastScanAt < 1200) return;
           detector.detect(video).then(codes => {
-            if (codes && codes.length && codes[0].rawValue) onScanCode(codes[0].rawValue);
+            if (codes && codes.length && codes[0].rawValue) {
+              lastScanAt = Date.now();
+              onScanCode(codes[0].rawValue);
+            }
           }).catch(() => {});
-        }, 350);
+        }, 300);
       } else {
-        // Fallback: pure-JS jsQR on video frames for browsers without BarcodeDetector
         loadScriptOnce('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js', 'jsQR', 'https://unpkg.com/jsqr@1.4.0/dist/jsQR.min.js')
           .then(() => {
             const c = document.createElement('canvas');
             const ctx = c.getContext('2d', { willReadFrequently: true });
             scanStatus('Scanning QR via camera…');
             scanLoopId = setInterval(() => {
-              if (!scanStream || !video.videoWidth) return;
+              if (!scanStream || !video.videoWidth || Date.now() - lastScanAt < 1200) return;
               c.width = video.videoWidth; c.height = video.videoHeight;
               ctx.drawImage(video, 0, 0, c.width, c.height);
               const imgData = ctx.getImageData(0, 0, c.width, c.height);
-              const qr = window.jsQR(imgData.data, c.width, c.height);
-              if (qr && qr.data) onScanCode(qr.data);
-            }, 400);
+              const qr = window.jsQR(imgData.data, c.width, c.height, { inversionAttempts: 'attemptBoth' });
+              if (qr && qr.data) {
+                lastScanAt = Date.now();
+                onScanCode(qr.data);
+              }
+            }, 350);
           })
           .catch(() => scanStatus('Upload a QR/barcode photo or enter the SKU manually below'));
       }
@@ -4350,58 +4427,98 @@ function stopScanCamera() {
 
 function closeScanModal() { stopScanCamera(); document.getElementById('modal-scan').setAttribute('hidden', ''); }
 
-/* Extract SKU / Barcode / Serial from raw QR or barcode payloads:
-   supports plain codes ("0601388100"), JSON ({"sku":"GWS-600"}), URLs ("https://.../item/STMT72794-8?sku=..."),
-   or labeled text ("SKU: FRLS1.5SQ90", "PART: 6205-2RS1"). */
+/* Extract SKU / Barcode / Serial / Qty / Name from ANY QR or barcode payload:
+   - Plain SKU / EAN-13 / UPC-A / Code-128 ("0601388100", "3253560727948")
+   - JSON QR ({"sku":"6205-2RS1","qty":3} or {"name":"Bosch GWS 600","qty":2})
+   - URL QR ("https://.../item/AST-SC-500?qty=2")
+   - GS1-128 / GS1 QR Application Identifiers ("(01)08904012015090(30)10" or "010890401201509010BATCH")
+   - Multi-line or labeled KV QR ("Product: Bosch Grinder\nSKU: 0601388100\nQty: 4") */
 function extractScanCode(raw) {
   const s = String(raw || '').trim();
-  if (!s) return { code: '', qty: 0 };
+  if (!s) return { code: '', qty: 0, name: '' };
   if (s.startsWith('{') && s.endsWith('}')) {
     try {
       const obj = JSON.parse(s);
-      const code = String(obj.sku || obj.barcode || obj.code || obj.partNumber || obj.part || obj.serial || obj.id || '').trim();
-      if (code) return { code, qty: num(obj.qty || obj.quantity || 0) };
+      const code = String(obj.sku || obj.barcode || obj.gtin || obj.ean || obj.code || obj.partNumber || obj.part || obj.serial || obj.id || '').trim();
+      const name = String(obj.name || obj.product || obj.item || '').trim();
+      const qty = num(obj.qty || obj.quantity || 0);
+      if (code || name) return { code: code || name, qty, name };
     } catch (e) {}
   }
   if (/^https?:\/\//i.test(s)) {
     try {
       const u = new URL(s);
-      const qp = u.searchParams.get('sku') || u.searchParams.get('code') || u.searchParams.get('barcode') || u.searchParams.get('part') || u.searchParams.get('serial');
-      if (qp) return { code: qp.trim(), qty: num(u.searchParams.get('qty') || 0) };
+      const qty = num(u.searchParams.get('qty') || u.searchParams.get('quantity') || 0);
+      const qp = u.searchParams.get('sku') || u.searchParams.get('code') || u.searchParams.get('barcode') || u.searchParams.get('gtin') || u.searchParams.get('part') || u.searchParams.get('serial');
+      if (qp) return { code: qp.trim(), qty, name: '' };
       const segs = u.pathname.split('/').filter(Boolean);
-      if (segs.length) return { code: decodeURIComponent(segs[segs.length - 1]).trim(), qty: 0 };
+      if (segs.length) return { code: decodeURIComponent(segs[segs.length - 1]).trim(), qty, name: '' };
     } catch (e) {}
   }
-  const kv = s.match(/(?:sku|code|barcode|part(?:\s*no\.?)?|p\/n|serial|sn)\s*[:=#\-]\s*([A-Za-z0-9\-_./]+)/i);
-  if (kv) return { code: kv[1].trim(), qty: 0 };
-  return { code: s, qty: 0 };
+  // GS1-128 / GS1 Digital Link parenthesized AI format: (01)<14-digit GTIN>[(30)<qty>][(21)<serial>]
+  const gs1Paren = s.match(/\(01\)\s*(\d{12,14})/);
+  if (gs1Paren) {
+    const qtyM = s.match(/\((?:30|37)\)\s*(\d{1,6})/);
+    const gtin = gs1Paren[1].replace(/^0+(?=\d{12,13}$)/, '');
+    return { code: gtin, qty: qtyM ? num(qtyM[1]) : 0, name: '' };
+  }
+  // Unparenthesized GS1 starting with 01 + 14-digit GTIN (e.g. 010890401201509010LOT123)
+  const gs1Raw = s.match(/^01(\d{14})(?:10|17|21|30|37)?/);
+  if (gs1Raw && s.length >= 16) {
+    const gtin = gs1Raw[1].replace(/^0+(?=\d{12,13}$)/, '');
+    return { code: gtin, qty: 0, name: '' };
+  }
+  // Labeled / multi-line KV QR ("SKU: 0601388100\nQty: 4")
+  const kv = s.match(/(?:sku|code|barcode|gtin|ean|part(?:\s*no\.?)?|p\/n|serial|sn)\s*[:=#\-]\s*([A-Za-z0-9\-_./]+)/i);
+  const kvQty = s.match(/(?:qty|quantity|count)\s*[:=#\-]\s*(\d+(?:\.\d+)?)/i);
+  const kvName = s.match(/(?:product|item|name)\s*[:=\-]\s*([^\r\n;]+)/i);
+  if (kv) return { code: kv[1].trim(), qty: kvQty ? num(kvQty[1]) : 0, name: kvName ? kvName[1].trim() : '' };
+  if (kvName) return { code: kvName[1].trim(), qty: kvQty ? num(kvQty[1]) : 0, name: kvName[1].trim() };
+  return { code: s, qty: kvQty ? num(kvQty[1]) : 0, name: '' };
 }
 
 function findScanProduct(raw) {
-  const { code } = extractScanCode(raw);
+  const { code, name } = extractScanCode(raw);
   const c = String(code || '').trim().toLowerCase();
-  if (!c) return null;
+  if (!c && !name) return null;
   const flat = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const stripZero = s => s.replace(/^0+/, '');
   const cf = flat(c);
+  const cfNoZero = stripZero(cf);
+
   const exact =
     state.products.find(p => p.barcode && String(p.barcode).toLowerCase() === c) ||
     state.products.find(p => p.sku && String(p.sku).toLowerCase() === c) ||
     state.products.find(p => p.partNumber && String(p.partNumber).toLowerCase() === c);
   if (exact) return exact;
-  // Serial number lookup (individual unit serials)
+
+  // Individual unit serial number lookup
   const sn = (state.serials || []).find(s => String(s.serialNumber || '').toLowerCase() === c || (cf.length >= 4 && flat(s.serialNumber) === cf));
   if (sn) {
     const bySn = state.products.find(p => p.id === sn.productId);
     if (bySn) return bySn;
   }
-  // Normalized hyphen/space-insensitive match
+
+  // Normalized hyphen/space-insensitive + UPC-A (12-digit) <-> EAN-13/GTIN-14 leading-zero equivalence
   if (cf.length >= 4) {
-    return state.products.find(p => flat(p.barcode) === cf || flat(p.sku) === cf || flat(p.partNumber) === cf) || null;
+    const byNorm = state.products.find(p => {
+      const keys = [p.barcode, p.sku, p.partNumber].filter(Boolean).map(flat);
+      return keys.some(k => k === cf || (cfNoZero.length >= 8 && stripZero(k) === cfNoZero));
+    });
+    if (byNorm) return byNorm;
+  }
+
+  // Fallback: match by product name embedded in QR payload via BillEngine fuzzy matcher
+  if ((name || c.length >= 5) && window.BillEngine && BillEngine.matchCatalogProduct) {
+    const fm = BillEngine.matchCatalogProduct({ name: name || code, sku: code }, state.products);
+    if (fm && fm.productId && fm.score >= 0.72) {
+      return state.products.find(p => p.id === fm.productId) || null;
+    }
   }
   return null;
 }
 
-/* Decode QR / Barcode directly from an uploaded photo (works on EVERY desktop & mobile browser!) */
+/* 4-Stage Multi-Engine QR & Barcode Photo Decoder (works on EVERY desktop & mobile browser!) */
 async function scanImageSelected(input) {
   const file = input && input.files && input.files[0];
   if (!file) return;
@@ -4410,7 +4527,7 @@ async function scanImageSelected(input) {
     const v = SF.validateUpload(file, 'bill');
     if (!v.ok) { scanStatus(v.error); return; }
   }
-  scanStatus('Decoding QR / barcode photo…');
+  scanStatus('Decoding QR / barcode photo (multi-pass)…');
   try {
     const imgUrl = URL.createObjectURL(file);
     const img = await new Promise((res, rej) => {
@@ -4421,31 +4538,59 @@ async function scanImageSelected(input) {
     });
     URL.revokeObjectURL(imgUrl);
 
-    // 1. Try native BarcodeDetector first (handles QR + Code-128 + Code-39 + EAN-13 + UPC)
-    if (window.BarcodeDetector) {
+    // Stage 1: Native BarcodeDetector on raw image
+    const det = createSmartBarcodeDetector();
+    if (det) {
       try {
-        const det = new window.BarcodeDetector();
         const hits = await det.detect(img);
-        if (hits && hits.length && hits[0].rawValue) {
-          onScanCode(hits[0].rawValue);
-          return;
-        }
+        if (hits && hits.length && hits[0].rawValue) { onScanCode(hits[0].rawValue); return; }
       } catch (e) {}
     }
 
-    // 2. Fallback: pure-JS jsQR decoder (works offline/cross-browser for all QR codes!)
-    await loadScriptOnce('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js', 'jsQR', 'https://unpkg.com/jsqr@1.4.0/dist/jsQR.min.js');
-    const c = document.createElement('canvas');
-    c.width = img.naturalWidth || img.width;
-    c.height = img.naturalHeight || img.height;
-    const ctx = c.getContext('2d');
-    ctx.drawImage(img, 0, 0);
-    const idata = ctx.getImageData(0, 0, c.width, c.height);
-    const qr = window.jsQR(idata.data, c.width, c.height);
-    if (qr && qr.data) {
-      onScanCode(qr.data);
-      return;
+    // Build shadow-removed high-contrast canvas for difficult lighting / faded labels
+    let enhancedCanvas = null;
+    if (window.BillEngine && BillEngine.enhanceBillImage) {
+      try { enhancedCanvas = await BillEngine.enhanceBillImage(img, 'binarize'); } catch (e) {}
     }
+
+    // Stage 2: Native BarcodeDetector on shadow-removed high-contrast canvas
+    if (det && enhancedCanvas) {
+      try {
+        const hits2 = await det.detect(enhancedCanvas);
+        if (hits2 && hits2.length && hits2[0].rawValue) { onScanCode(hits2[0].rawValue); return; }
+      } catch (e) {}
+    }
+
+    // Stage 3: Pure-JS jsQR across raw, downscaled (1200px), and binarized canvases (both normal & inverted QRs!)
+    try {
+      await loadScriptOnce('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js', 'jsQR', 'https://unpkg.com/jsqr@1.4.0/dist/jsQR.min.js');
+      const tryJsQr = (source, maxW) => {
+        const sw = source.naturalWidth || source.width || 1;
+        const sh = source.naturalHeight || source.height || 1;
+        const sc = maxW && sw > maxW ? (maxW / sw) : 1;
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(sw * sc));
+        c.height = Math.max(1, Math.round(sh * sc));
+        const ctx = c.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(source, 0, 0, c.width, c.height);
+        const idata = ctx.getImageData(0, 0, c.width, c.height);
+        return window.jsQR(idata.data, c.width, c.height, { inversionAttempts: 'attemptBoth' });
+      };
+      const qr = tryJsQr(img, 1400) || (enhancedCanvas ? tryJsQr(enhancedCanvas, 1400) : null) || tryJsQr(img, 0);
+      if (qr && qr.data) { onScanCode(qr.data); return; }
+    } catch (e) {}
+
+    // Stage 4: Pure-JS ZXing multi-format 1D/2D fallback (Code-128, Code-39, EAN-13, UPC-A on Firefox/Safari!)
+    try {
+      await loadScriptOnce('https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js', 'ZXing', 'https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js');
+      if (window.ZXing && window.ZXing.BrowserMultiFormatReader) {
+        const reader = new window.ZXing.BrowserMultiFormatReader();
+        const tryUrl = enhancedCanvas ? enhancedCanvas.toDataURL('image/png') : '';
+        const res = await reader.decodeFromImageUrl(tryUrl || URL.createObjectURL(file)).catch(() => null);
+        if (res && res.getText && res.getText()) { onScanCode(res.getText()); return; }
+      }
+    } catch (e) {}
+
     scanStatus('No QR/barcode found in that photo — try a closer image or type the SKU below');
   } catch (err) {
     scanStatus('Could not decode image: ' + (err.message || 'unknown error'));
@@ -4494,6 +4639,15 @@ function applyScanResult(product, code, scannedQty) {
       toast(product.name + ' added to bill', 'success');
       break;
     }
+    case 'purchase': {
+      if (purchaseLines.length === 1 && !purchaseLines[0].productId) purchaseLines.length = 0;
+      const existing = purchaseLines.find(l => l.productId === product.id);
+      if (existing) { existing.qty = num(existing.qty) + addQty; }
+      else { purchaseLines.push({ productId: product.id, qty: addQty, unitCost: num(product.costPrice || product.unitPrice) }); }
+      renderPurchaseLines(); computePurchaseTotals();
+      toast(product.name + ' added to purchase', 'success');
+      break;
+    }
     case 'return': {
       if (returnLines.length === 1 && !returnLines[0].productId) returnLines.length = 0;
       const existing = returnLines.find(l => l.productId === product.id);
@@ -4507,14 +4661,25 @@ function applyScanResult(product, code, scannedQty) {
       manualProductId = product.id;
       addTab = 'manual';
       if (currentPage !== 'add') setPage('add'); else render();
-      toast('Selected ' + product.name + ' — enter quantity & save', 'success');
+      if (scannedQty > 0) { const mq = document.getElementById('manual-qty'); if (mq) mq.value = scannedQty; }
+      toast('Selected ' + product.name + (scannedQty > 0 ? ' (Qty ' + scannedQty + ')' : ' — enter quantity & save'), 'success');
       break;
     }
     case 'deduct': {
       deductProductId = product.id;
       deductTab = 'manual';
       if (currentPage !== 'deduct') setPage('deduct'); else render();
-      toast('Selected ' + product.name, 'success');
+      if (scannedQty > 0) { const dq = document.getElementById('deduct-qty'); if (dq) dq.value = scannedQty; }
+      toast('Selected ' + product.name + (scannedQty > 0 ? ' (Qty ' + scannedQty + ')' : ''), 'success');
+      break;
+    }
+    case 'stock': {
+      stockQuery = product.sku || product.name;
+      stockStatusFilter = 'all';
+      stockCategoryFilter = 'all';
+      stockPage = 1;
+      if (currentPage !== 'stock') setPage('stock'); else renderStock();
+      toast('Found ' + product.name + ' · ' + product.quantity + ' in stock', 'success');
       break;
     }
     case 'barcode': {

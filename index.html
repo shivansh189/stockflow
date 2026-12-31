@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=48">
+  <link rel="stylesheet" href="styles.css?v=49">
 </head>
 <body>
   <div class="app-shell">
@@ -562,7 +562,10 @@
         <h3 class="section-title">Items Purchased</h3>
         <p class="hint" style="margin:-6px 0 10px">Quantity × cost price → stock is added automatically when you save</p>
         <div id="purchase-lines"></div>
-        <button type="button" class="btn btn-sm" data-action="purchase-add-line">+ Add Item</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-sm" data-action="purchase-add-line">+ Add Item</button>
+          <button type="button" class="btn btn-sm" data-action="scan-open" data-context="purchase">📷 Scan item</button>
+        </div>
         <div class="form-grid" style="margin-top:12px">
           <div class="field"><label>Total Cost</label><input id="pur-total" type="text" value="0.00" readonly></div>
         </div>
@@ -618,9 +621,9 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="config.js?v=2"></script>
   <script src="cloud.js?v=4"></script>
-  <script src="core.js?v=48"></script>
-  <script src="bill-engine.js?v=48"></script>
-  <script src="app.js?v=48"></script>
+  <script src="core.js?v=49"></script>
+  <script src="bill-engine.js?v=49"></script>
+  <script src="app.js?v=49"></script>
   <script>
     try {
       if ('serviceWorker' in navigator && location.protocol !== 'file:') {
