@@ -222,15 +222,21 @@
     ].join('|');
   }
 
-  async function signTransaction(tx, prevTx) {
-    if (!getFlags().auditHashing) return tx;
-    const prevHash = (prevTx && prevTx.auditHash) ? prevTx.auditHash : 'GENESIS';
-    tx.prevHash = prevHash;
-    tx.auditHash = await sha256Hex(txCanonicalPayload(tx, prevHash));
-    return tx;
+  let signQueue = Promise.resolve();
+
+  function signTransaction(tx, prevTx) {
+    if (!getFlags().auditHashing) return Promise.resolve(tx);
+    signQueue = signQueue.then(async function () {
+      const prevHash = (prevTx && prevTx.auditHash) ? prevTx.auditHash : 'GENESIS';
+      tx.prevHash = prevHash;
+      tx.auditHash = await sha256Hex(txCanonicalPayload(tx, prevHash));
+      return tx;
+    }).catch(function () { return tx; });
+    return signQueue;
   }
 
   async function verifyAuditChain(transactions) {
+    await signQueue;
     const signed = (transactions || []).filter(t => t && t.auditHash).slice().reverse(); // oldest -> newest
     if (!signed.length) return { ok: true, checked: 0, message: 'No hash-signed entries yet (new entries will be signed automatically).' };
     let prev = 'GENESIS';

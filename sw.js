@@ -1,5 +1,5 @@
 /* StockFlow service worker — network-first with offline cache fallback. */
-const CACHE = 'stockflow-v45';
+const CACHE = 'stockflow-v46';
 const ASSETS = [
   './',
   './index.html',
