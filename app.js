@@ -372,6 +372,223 @@ function quickActionsHtml() {
   </div>`;
 }
 
+/* ---------------- Hackathon Analytics: 7-Day Movement SVG + Smart Reorder Forecast + Barcode Labels ---------------- */
+function computeReorderForecasts() {
+  const now = Date.now();
+  const windowDays = 14;
+  const cutoff = now - windowDays * 86400000;
+  const outByProd = {};
+  (state.transactions || []).forEach(t => {
+    if (!t || t.undone || t.type !== 'deduct') return;
+    const ts = new Date(t.date).getTime();
+    if (isFinite(ts) && ts >= cutoff) {
+      outByProd[t.productId] = (outByProd[t.productId] || 0) + num(t.quantity);
+    }
+  });
+  return state.products
+    .map(p => {
+      const qty = Math.max(0, num(p.quantity));
+      const th = Math.max(1, num(p.lowStockThreshold) || getLowStockDefault());
+      const sold14 = outByProd[p.id] || 0;
+      const dailyBurn = sold14 > 0 ? +(sold14 / windowDays).toFixed(2) : 0;
+      const daysLeft = dailyBurn > 0 ? Math.floor(qty / dailyBurn) : (qty <= 0 ? 0 : (qty <= th ? 7 : 999));
+      const targetQty = Math.max(Math.ceil(dailyBurn * 21), Math.ceil(th * 2.5));
+      const reorderQty = Math.max(0, targetQty - qty);
+      const urgent = qty <= th || (dailyBurn > 0 && daysLeft <= 10);
+      return { product: p, qty, th, sold14, dailyBurn, daysLeft, reorderQty, urgent };
+    })
+    .filter(x => x.urgent && x.reorderQty > 0)
+    .sort((a, b) => a.daysLeft - b.daysLeft || a.qty - b.qty);
+}
+
+function renderMovementChartSvg() {
+  const days = [];
+  const today = new Date();
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+    const key = d.toISOString().slice(0, 10);
+    const label = d.toLocaleDateString(getLocale(), { weekday: 'short' });
+    days.push({ key, label, add: 0, deduct: 0 });
+  }
+  const byKey = {};
+  days.forEach(d => { byKey[d.key] = d; });
+  (state.transactions || []).forEach(t => {
+    if (!t || t.undone) return;
+    const k = String(t.date || '').slice(0, 10);
+    if (!byKey[k]) return;
+    if (t.type === 'add' || t.type === 'return') byKey[k].add += num(t.quantity);
+    else if (t.type === 'deduct') byKey[k].deduct += num(t.quantity);
+  });
+  const maxVal = Math.max(5, ...days.map(d => Math.max(d.add, d.deduct)));
+  const W = 520, H = 148, padB = 24, padT = 14, chartH = H - padB - padT;
+  const groupW = W / 7;
+  const bars = days.map((d, idx) => {
+    const cx = idx * groupW + groupW / 2;
+    const hAdd = Math.max(d.add > 0 ? 4 : 0, Math.round((d.add / maxVal) * chartH));
+    const hDed = Math.max(d.deduct > 0 ? 4 : 0, Math.round((d.deduct / maxVal) * chartH));
+    const yAdd = padT + chartH - hAdd;
+    const yDed = padT + chartH - hDed;
+    return `<g>
+      <rect x="${(cx - 14).toFixed(1)}" y="${yAdd}" width="12" height="${hAdd}" rx="3" fill="var(--success)"><title>${d.label}: +${d.add} Stock In</title></rect>
+      <rect x="${(cx + 2).toFixed(1)}" y="${yDed}" width="12" height="${hDed}" rx="3" fill="var(--danger)" opacity="0.85"><title>${d.label}: -${d.deduct} Stock Out</title></rect>
+      <text x="${cx.toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="11" fill="var(--muted)" font-family="inherit">${esc(d.label)}</text>
+    </g>`;
+  }).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" class="move-svg" role="img" aria-label="7-day stock movement chart">
+    <line x1="0" y1="${padT + chartH}" x2="${W}" y2="${padT + chartH}" stroke="var(--border)" stroke-width="1"/>
+    <line x1="0" y1="${padT + chartH / 2}" x2="${W}" y2="${padT + chartH / 2}" stroke="var(--border)" stroke-dasharray="3 3" stroke-width="1"/>
+    ${bars}
+  </svg>`;
+}
+
+function openAutoPurchaseOrder() {
+  const recs = computeReorderForecasts();
+  if (!recs.length) { toast('All products are well-stocked — nothing urgent to reorder', 'info'); return; }
+  openPurchaseModal();
+  purchaseLines = recs.slice(0, 12).map(r => ({
+    productId: r.product.id,
+    qty: r.reorderQty,
+    unitCost: num(r.product.costPrice) || num(r.product.unitPrice) || 0,
+  }));
+  const noteEl = document.getElementById('pur-note');
+  if (noteEl) noteEl.value = 'Auto-generated from Smart Reorder Forecast';
+  renderPurchaseLines();
+  computePurchaseTotals();
+  toast(`Pre-filled Purchase Order for ${purchaseLines.length} urgent item(s) — pick a supplier & save`, 'success');
+}
+
+function copyWhatsAppReorder() {
+  const recs = computeReorderForecasts();
+  if (!recs.length) { toast('No urgent items to reorder right now', 'info'); return; }
+  const lines = [
+    '*StockFlow Purchase Order Request*',
+    'Date: ' + new Date().toLocaleDateString(getLocale()),
+    '',
+  ].concat(recs.map((r, i) => `${i + 1}. ${r.product.name} (${r.product.sku || 'N/A'}) — Order *${r.reorderQty} units* (current stock: ${r.qty})`));
+  const text = lines.join('\n');
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => toast('Supplier WhatsApp order copied to clipboard', 'success')).catch(() => toast('Could not copy automatically', 'error'));
+  } else {
+    toast('Order list ready (' + recs.length + ' items)', 'info');
+  }
+}
+
+/* Pure-JS Code-39 SVG Barcode Generator (works 100% offline, printable) */
+const CODE39 = {
+  '0':'nnnwwnwnn','1':'wnnwnnnnw','2':'nnwwnnnnw','3':'wnwwnnnnn','4':'nnnwwnnnw','5':'wnnwwnnnn','6':'nnwwwnnnn','7':'nnnwnnwnw','8':'wnnwnnwnn','9':'nnwwnnwnn',
+  'A':'wnnnnwnnw','B':'nnwnnwnnw','C':'wnwnnwnnn','D':'nnnnwwnnw','E':'wnnnwwnnn','F':'nnwnwwnnn','G':'nnnnnwwnw','H':'wnnnnwwnn','I':'nnwnnwwnn','J':'nnnnwwwnn',
+  'K':'wnnnnnnww','L':'nnwnnnnww','M':'wnwnnnnwn','N':'nnnnwnnww','O':'wnnnwnnwn','P':'nnwnwnnwn','Q':'nnnnnnwww','R':'wnnnnnwwn','S':'nnwnnnwwn','T':'nnnnwnwwn',
+  'U':'wwnnnnnnw','V':'nwwnnnnnw','W':'wwwnnnnnn','X':'nwnnwnnnw','Y':'wwnnwnnnn','Z':'nwwnwnnnn','-':'nwnnnnwnw','.':'wwnnnnwnn',' ':'nwwnnnwnn','*':'nwnnwnwnn',
+};
+function barcodeSvg(code) {
+  const clean = ('*' + String(code || 'SKU001').toUpperCase().replace(/[^A-Z0-9\-. ]/g, '').slice(0, 18) + '*');
+  let x = 4;
+  const rects = [];
+  for (let c = 0; c < clean.length; c++) {
+    const pat = CODE39[clean[c]] || CODE39[' '];
+    for (let i = 0; i < 9; i++) {
+      const w = pat[i] === 'w' ? 3 : 1;
+      if (i % 2 === 0) rects.push(`<rect x="${x}" y="2" width="${w}" height="38" fill="#111"/>`);
+      x += w;
+    }
+    x += 2;
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${x + 4} 42" style="width:100%;max-width:210px;height:42px">${rects.join('')}</svg>`;
+}
+
+function printBarcodeLabels(products) {
+  if (!products || !products.length) { toast('No products selected for labels', 'error'); return; }
+  const pa = document.getElementById('print-area');
+  if (!pa) return;
+  pa.innerHTML = `<div style="font-family:Inter,Arial,sans-serif;padding:16px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;border-bottom:1px solid #ddd;padding-bottom:8px">
+      <strong>StockFlow Printable Shelf &amp; Barcode Labels (${products.length})</strong>
+      <span style="font-size:12px;color:#555">${new Date().toLocaleDateString(getLocale())}</span>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px">
+      ${products.map(p => `<div style="border:1.5px solid #222;border-radius:8px;padding:10px;text-align:center;break-inside:avoid">
+        <div style="font-weight:700;font-size:13px;margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(p.name)}</div>
+        <div style="font-size:11px;color:#555;margin-bottom:6px">${esc(p.category || 'General')} · <strong>${fmtMoney(p.unitPrice)}</strong></div>
+        ${barcodeSvg(p.barcode || p.sku || p.id)}
+        <div style="font-family:monospace;font-size:11px;font-weight:700;margin-top:3px">${esc(p.barcode || p.sku || p.id)}</div>
+      </div>`).join('')}
+    </div>
+  </div>`;
+  pa.classList.remove('hidden');
+  window.print();
+  setTimeout(() => { pa.classList.add('hidden'); pa.innerHTML = ''; }, 1000);
+}
+
+/* 1-Click Realistic Hackathon Demo Showcase Dataset */
+function loadHackathonDemo() {
+  confirmDialog('Load realistic Hackathon Demo Shop dataset (12 real-world products, 7 days of sales/purchases/returns & khata)?', function () {
+    const dayAgo = d => new Date(Date.now() - d * 86400000).toISOString();
+    state.products = [
+      { id: 'p-1', name: 'Solar Floodlight 50W IP66', sku: 'LT-5010', category: 'Lighting', unitPrice: 1250, costPrice: 890, quantity: 6, lowStockThreshold: 10, brand: 'Syska', barcode: 'LT5010', createdAt: dayAgo(30) },
+      { id: 'p-2', name: 'LED Panel Light 18W Cool White', sku: 'LT-1804', category: 'Lighting', unitPrice: 380, costPrice: 245, quantity: 44, lowStockThreshold: 15, brand: 'Philips', barcode: 'LT1804', createdAt: dayAgo(30) },
+      { id: 'p-3', name: 'Copper Wire 2.5mm FR (90m)', sku: 'EL-2501', category: 'Electrical', unitPrice: 1850, costPrice: 1420, quantity: 4, lowStockThreshold: 8, brand: 'Havells', barcode: 'EL2501', createdAt: dayAgo(28) },
+      { id: 'p-4', name: 'Modular Switch 16A Heavy Duty', sku: 'EL-1612', category: 'Electrical', unitPrice: 95, costPrice: 58, quantity: 128, lowStockThreshold: 30, brand: 'Anchor', barcode: 'EL1612', createdAt: dayAgo(25) },
+      { id: 'p-5', name: 'Hydraulic Floor Jack 2 Ton', sku: 'TL-2002', category: 'Tools', unitPrice: 2450, costPrice: 1780, quantity: 3, lowStockThreshold: 5, brand: 'Bosch', barcode: 'TL2002', createdAt: dayAgo(22) },
+      { id: 'p-6', name: 'Digital Clamp Multimeter', sku: 'TL-4409', category: 'Tools', unitPrice: 1650, costPrice: 1120, quantity: 11, lowStockThreshold: 5, brand: 'Fluke', barcode: 'TL4409', createdAt: dayAgo(20) },
+      { id: 'p-7', name: 'Portland Cement 50kg OPC', sku: 'HW-5050', category: 'Hardware', unitPrice: 410, costPrice: 345, quantity: 26, lowStockThreshold: 15, brand: 'UltraTech', barcode: 'HW5050', createdAt: dayAgo(18) },
+      { id: 'p-8', name: 'Silicone Sealant Clear 300ml', sku: 'HW-3008', category: 'Hardware', unitPrice: 280, costPrice: 185, quantity: 19, lowStockThreshold: 10, brand: 'Dow', barcode: 'HW3008', createdAt: dayAgo(16) },
+      { id: 'p-9', name: 'PVC Pressure Pipe 2in (10ft)', sku: 'PL-2010', category: 'Plumbing', unitPrice: 260, costPrice: 175, quantity: 0, lowStockThreshold: 10, brand: 'Astral', barcode: 'PL2010', createdAt: dayAgo(15) },
+      { id: 'p-10', name: 'Brass Gate Valve 1 Inch', sku: 'PL-1007', category: 'Plumbing', unitPrice: 460, costPrice: 310, quantity: 16, lowStockThreshold: 6, brand: 'Jaquar', barcode: 'PL1007', createdAt: dayAgo(14) },
+      { id: 'p-11', name: 'Ethernet Cable Cat6 10m', sku: 'NT-6010', category: 'Networking', unitPrice: 350, costPrice: 210, quantity: 22, lowStockThreshold: 8, brand: 'D-Link', barcode: 'NT6010', createdAt: dayAgo(12) },
+      { id: 'p-12', name: 'Thermal Receipt Roll 80mm', sku: 'OF-8080', category: 'Office', unitPrice: 65, costPrice: 38, quantity: 55, lowStockThreshold: 20, brand: 'Epson', barcode: 'OF8080', createdAt: dayAgo(10) },
+    ];
+    state.parties = [
+      { id: 'c-1', type: 'customer', name: 'Sharma Electricals & Contractors', phone: '98201 44510', gst: '27AABCS1429B1ZB', address: '18 Industrial Estate, Pune' },
+      { id: 'c-2', type: 'customer', name: 'Metro Builders Pvt Ltd', phone: '98112 77890', gst: '27AAECM8821K1Z9', address: '42 Ring Road, Mumbai' },
+      { id: 's-1', type: 'supplier', name: 'Apex Industrial Distributors', phone: '91234 56789', gst: '27AABCA9603R1ZM', address: '104 MIDC Warehouse, Thane' },
+      { id: 's-2', type: 'supplier', name: 'National Hardware Wholesale', phone: '93456 78120', gst: '27AAACN4412P1Z4', address: '77 Loha Mandi, Nashik' },
+    ];
+    state.serials = [
+      { id: 'sr-1', productId: 'p-5', serialNumber: 'BSH-2T-0091', status: 'in_stock' },
+      { id: 'sr-2', productId: 'p-5', serialNumber: 'BSH-2T-0092', status: 'in_stock' },
+      { id: 'sr-3', productId: 'p-5', serialNumber: 'BSH-2T-0093', status: 'sold' },
+      { id: 'sr-4', productId: 'p-6', serialNumber: 'FLK-CM-441', status: 'in_stock' },
+    ];
+    state.invoices = [
+      { id: 'inv-d1', mode: 'gst', invoiceNo: 'GST-1001', customerId: 'c-1', customerName: 'Sharma Electricals & Contractors', date: dayAgo(4), items: [{ productId: 'p-1', name: 'Solar Floodlight 50W IP66', qty: 6, unitPrice: 1250, gstRate: 18, discount: 0 }, { productId: 'p-3', name: 'Copper Wire 2.5mm FR (90m)', qty: 4, unitPrice: 1850, gstRate: 18, discount: 0 }], subtotal: 14900, gst: 2682, discountTotal: 0, total: 17582, status: 'paid' },
+      { id: 'inv-d2', mode: 'gst', invoiceNo: 'GST-1002', customerId: 'c-2', customerName: 'Metro Builders Pvt Ltd', date: dayAgo(1), items: [{ productId: 'p-7', name: 'Portland Cement 50kg OPC', qty: 14, unitPrice: 410, gstRate: 18, discount: 0 }, { productId: 'p-9', name: 'PVC Pressure Pipe 2in (10ft)', qty: 10, unitPrice: 260, gstRate: 18, discount: 0 }], subtotal: 8340, gst: 1501.2, discountTotal: 0, total: 9841.2, status: 'unpaid' },
+      { id: 'inv-d3', mode: 'gst', invoiceNo: 'GST-1003', customerId: 'c-1', customerName: 'Sharma Electricals & Contractors', date: dayAgo(0), items: [{ productId: 'p-2', name: 'LED Panel Light 18W Cool White', qty: 8, unitPrice: 380, gstRate: 18, discount: 0 }, { productId: 'p-5', name: 'Hydraulic Floor Jack 2 Ton', qty: 2, unitPrice: 2450, gstRate: 18, discount: 0 }], subtotal: 7940, gst: 1429.2, discountTotal: 0, total: 9369.2, status: 'paid' },
+    ];
+    state.purchases = [
+      { id: 'pur-d1', purchaseNo: 'PUR-401', supplierId: 's-1', supplierName: 'Apex Industrial Distributors', date: dayAgo(5), items: [{ productId: 'p-1', name: 'Solar Floodlight 50W IP66', qty: 12, unitCost: 890 }, { productId: 'p-3', name: 'Copper Wire 2.5mm FR (90m)', qty: 8, unitCost: 1420 }], total: 22040, note: 'Supplier stock-in' },
+      { id: 'pur-d2', purchaseNo: 'PUR-402', supplierId: 's-2', supplierName: 'National Hardware Wholesale', date: dayAgo(2), items: [{ productId: 'p-7', name: 'Portland Cement 50kg OPC', qty: 40, unitCost: 345 }, { productId: 'p-8', name: 'Silicone Sealant Clear 300ml', qty: 25, unitCost: 185 }], total: 18425, note: 'Monthly replenishment' },
+    ];
+    state.payments = [
+      { id: 'pay-d1', partyType: 'customer', partyId: 'c-1', invoiceId: 'inv-d1', amount: 17582, method: 'UPI', date: dayAgo(3), note: 'Invoice GST-1001' },
+      { id: 'pay-d2', partyType: 'supplier', partyId: 's-1', invoiceId: null, amount: 15000, method: 'Bank Transfer', date: dayAgo(2), note: 'Part payment PUR-401' },
+    ];
+    state.returns = [];
+    state.manualSales = [];
+    state.transactions = [
+      { id: 'tx-d1', batchId: 'b-d1', type: 'deduct', productId: 'p-2', productName: 'LED Panel Light 18W Cool White', quantity: 8, serialNumbers: [], source: 'invoice', note: 'Sale · GST-1003', date: dayAgo(0) },
+      { id: 'tx-d2', batchId: 'b-d1', type: 'deduct', productId: 'p-5', productName: 'Hydraulic Floor Jack 2 Ton', quantity: 2, serialNumbers: ['BSH-2T-0093'], source: 'invoice', note: 'Sale · GST-1003', date: dayAgo(0) },
+      { id: 'tx-d3', batchId: 'b-d2', type: 'deduct', productId: 'p-7', productName: 'Portland Cement 50kg OPC', quantity: 14, serialNumbers: [], source: 'invoice', note: 'Sale · GST-1002', date: dayAgo(1) },
+      { id: 'tx-d4', batchId: 'b-d2', type: 'deduct', productId: 'p-9', productName: 'PVC Pressure Pipe 2in (10ft)', quantity: 10, serialNumbers: [], source: 'invoice', note: 'Sale · GST-1002', date: dayAgo(1) },
+      { id: 'tx-d5', batchId: 'b-d3', type: 'add', productId: 'p-7', productName: 'Portland Cement 50kg OPC', quantity: 40, serialNumbers: [], source: 'purchase', note: 'Purchase · PUR-402', date: dayAgo(2) },
+      { id: 'tx-d6', batchId: 'b-d3', type: 'add', productId: 'p-8', productName: 'Silicone Sealant Clear 300ml', quantity: 25, serialNumbers: [], source: 'purchase', note: 'Purchase · PUR-402', date: dayAgo(2) },
+      { id: 'tx-d7', batchId: 'b-d4', type: 'deduct', productId: 'p-1', productName: 'Solar Floodlight 50W IP66', quantity: 6, serialNumbers: [], source: 'bill', note: 'Counter dispatch bill', date: dayAgo(3) },
+      { id: 'tx-d8', batchId: 'b-d5', type: 'deduct', productId: 'p-3', productName: 'Copper Wire 2.5mm FR (90m)', quantity: 4, serialNumbers: [], source: 'invoice', note: 'Sale · GST-1001', date: dayAgo(4) },
+      { id: 'tx-d9', batchId: 'b-d6', type: 'add', productId: 'p-1', productName: 'Solar Floodlight 50W IP66', quantity: 12, serialNumbers: [], source: 'bill', note: 'Purchase · PUR-401', date: dayAgo(5) },
+      { id: 'tx-d10', batchId: 'b-d6', type: 'add', productId: 'p-3', productName: 'Copper Wire 2.5mm FR (90m)', quantity: 8, serialNumbers: [], source: 'bill', note: 'Purchase · PUR-401', date: dayAgo(5) },
+    ];
+    // Sign the demo chain asynchronously so Audit Verification passes 10/10!
+    (async function () {
+      if (window.SF && SF.signTransaction) {
+        const rev = state.transactions.slice().reverse();
+        for (let i = 0; i < rev.length; i++) await SF.signTransaction(rev[i], i > 0 ? rev[i - 1] : null);
+      }
+      saveState();
+      setPage('dashboard');
+      toast('Hackathon Demo Showcase loaded (12 products, 7-day analytics & forecast ready)', 'success');
+    })();
+  });
+}
+
 function renderDashboard() {
   const totalSkus = state.products.length;
   const totalUnits = state.products.reduce((s, p) => s + (p.quantity || 0), 0);
@@ -442,6 +659,27 @@ function renderDashboard() {
       <div class="stat-top"><span class="stat-label">Needs Attention</span><span class="stat-ic">${IC.alert}</span></div>
       <span class="stat-value">${lowStock.length}</span>
       <span class="stat-foot">${lowOnly.length} low · ${outStock.length} out · ${unpaid.length} unpaid bills</span>
+    </div>
+  </div>`;
+
+  // 7-Day Stock Movement Chart + Smart Reorder Forecast
+  const forecasts = computeReorderForecasts();
+  html += `<div class="grid-2" style="margin-bottom:14px">
+    <div class="card">
+      <h3><span>7-Day Stock Flow</span><span class="health-legend" style="font-size:11.5px"><span class="legend-item"><span class="dot dot-ok"></span>In</span><span class="legend-item"><span class="dot dot-out"></span>Out</span></span></h3>
+      ${renderMovementChartSvg()}
+    </div>
+    <div class="card">
+      <h3><span>Smart Reorder Forecast</span><div style="display:flex;gap:6px">${forecasts.length ? `<button class="btn btn-sm btn-primary" data-action="auto-po">Auto PO</button><button class="btn btn-sm" data-action="copy-wa-order" title="Copy formatted supplier WhatsApp order">WhatsApp</button>` : ''}</div></h3>
+      ${forecasts.length === 0
+        ? `<div class="empty" style="padding:20px 10px">No urgent reorders predicted right now.</div>`
+        : forecasts.slice(0, 4).map(r => `<div class="list-row">
+            <div class="grow">
+              <div class="strong">${esc(r.product.name)}</div>
+              <div class="muted" style="font-size:11.5px">${r.dailyBurn > 0 ? `Burn ${r.dailyBurn}/day · ` : ''}Order <strong>+${r.reorderQty}</strong> units</div>
+            </div>
+            <span class="badge ${r.daysLeft <= 3 ? 'badge-out' : 'badge-low'}">${r.qty <= 0 ? 'Out now' : (r.dailyBurn > 0 ? `~${r.daysLeft}d left` : 'Low stock')}</span>
+          </div>`).join('')}
     </div>
   </div>`;
 
@@ -632,6 +870,7 @@ function renderStock() {
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         <button type="button" class="btn btn-sm" data-action="bulk-add-qty">+5 Qty</button>
         <button type="button" class="btn btn-sm" data-action="bulk-set-cat">Set Category</button>
+        <button type="button" class="btn btn-sm" data-action="bulk-print-labels">Print Labels</button>
         <button type="button" class="btn btn-sm" data-action="bulk-export-csv">Export Selected</button>
         <button type="button" class="btn btn-sm" data-action="bulk-delete">Delete</button>
         <button type="button" class="btn btn-sm" data-action="bulk-clear">Clear</button>
@@ -738,6 +977,11 @@ function runBulkAction(kind) {
     saveState();
     renderStock();
     toast(`Updated category for ${ids.length} products`, 'success');
+    return;
+  }
+  if (kind === 'labels') {
+    const rows = state.products.filter(p => selectedProductIds.has(p.id));
+    printBarcodeLabels(rows);
     return;
   }
   if (kind === 'export') {
@@ -2604,7 +2848,7 @@ function addBillRow() {
 }
 
 /* ---------------- stock operations ---------------- */
-function addStockEntry({ productId, name, sku, category, unitPrice, costPrice, barcode, quantity, source, note, partNumber, brand, vehicleCompatibility, batchId }) {
+function addStockEntry({ productId, name, sku, category, unitPrice, costPrice, barcode, quantity, lowStockThreshold, source, note, partNumber, brand, vehicleCompatibility, batchId }) {
   const qty = num(quantity);
   if (qty <= 0) { toast('Quantity must be greater than 0', 'error'); return { ok: false }; }
   let product = null;
@@ -2615,7 +2859,8 @@ function addStockEntry({ productId, name, sku, category, unitPrice, costPrice, b
   if (!product) {
     product = {
       id: 'p-' + uid(), name: name || 'Unnamed Product', sku: (sku && sku.trim()) ? sku.trim() : generateUniqueSku(name),
-      category: category || '', unitPrice: num(unitPrice), quantity: 0, lowStockThreshold: getLowStockDefault(),
+      category: category || '', unitPrice: num(unitPrice), quantity: 0,
+      lowStockThreshold: (lowStockThreshold !== undefined && lowStockThreshold !== null) ? Math.max(0, num(lowStockThreshold)) : getLowStockDefault(),
       costPrice: num(costPrice) || 0, barcode: barcode || '',
       partNumber: partNumber || '', brand: brand || '', vehicleCompatibility: vehicleCompatibility || '',
       createdAt: new Date().toISOString(),
@@ -3434,11 +3679,15 @@ function handleInvoiceSave(e) {
     state.invoices.unshift(invoice);
   }
   if (!wasEdit && invoice.status !== 'cancelled') {
+    const invBatch = 'b-' + uid();
     lines.forEach(l => {
       const p = state.products.find(x => x.id === l.productId);
       if (p && l.qty > 0) {
-        p.quantity -= l.qty;
-        state.transactions.unshift({ id: uid(), type: 'deduct', productId: p.id, productName: p.name, quantity: l.qty, serialNumbers: [], source: 'invoice', note: `Sale · ${invoice.invoiceNo}`, date: new Date().toISOString() });
+        p.quantity = Math.max(0, (p.quantity || 0) - l.qty);
+        const prevTx = state.transactions[0] || null;
+        const tx = { id: uid(), batchId: invBatch, type: 'deduct', productId: p.id, productName: p.name, quantity: l.qty, serialNumbers: [], source: 'invoice', note: `Sale · ${invoice.invoiceNo}`, date: new Date().toISOString() };
+        state.transactions.unshift(tx);
+        if (window.SF && SF.signTransaction) SF.signTransaction(tx, prevTx);
       }
     });
   }
@@ -3498,14 +3747,14 @@ function renderPurchaseLines() {
     row.innerHTML = `
       <div class="il-cell il-product"><label>Product</label>${productInputHtml('p-line-product', it)}</div>
       <div class="il-cell"><label>Qty</label><input class="p-line-qty" type="number" min="1" step="1" value="${it.qty || 1}" inputmode="numeric" placeholder="1"></div>
-      <div class="il-cell"><label>Cost ₹</label><input class="p-line-cost" type="number" min="0" step="0.01" value="${it.unitCost || 0}" inputmode="decimal" placeholder="0.00"></div>
+      <div class="il-cell"><label>Cost ${esc(getCurrency())}</label><input class="p-line-cost" type="number" min="0" step="0.01" value="${it.unitCost || 0}" inputmode="decimal" placeholder="0.00"></div>
       <div class="il-cell"><label>Amount</label><div class="line-amt">0.00</div></div>
       <div class="il-cell il-del"><label>&nbsp;</label><button type="button" class="btn btn-sm btn-danger" data-action="purchase-line-remove" title="Remove this item">✕</button></div>`;
     host.appendChild(row);
   });
   syncPurchaseLines();
-  host.addEventListener('input', onPurchaseLineInput);
-  host.addEventListener('change', onPurchaseLineInput);
+  host.oninput = onPurchaseLineInput;
+  host.onchange = onPurchaseLineInput;
   ensureProductDatalist();
 }
 
@@ -3573,6 +3822,7 @@ function handlePurchaseSave(e) {
     note: document.getElementById('pur-note').value.trim(),
   };
   state.purchases.unshift(purchase);
+  const purBatch = 'b-' + uid();
   lines.forEach(l => {
     const p = state.products.find(x => x.id === l.productId);
     if (p) {
@@ -3580,7 +3830,10 @@ function handlePurchaseSave(e) {
       const oldCost = num(p.costPrice) || num(p.unitPrice) || l.unitCost;
       p.costPrice = (oldQty + l.qty) > 0 ? ((oldQty * oldCost + l.qty * l.unitCost) / (oldQty + l.qty)) : l.unitCost;
       p.quantity = (p.quantity || 0) + l.qty;
-      state.transactions.unshift({ id: uid(), type: 'add', productId: p.id, productName: p.name, quantity: l.qty, serialNumbers: [], source: 'purchase', note: `Purchase · ${purchase.purchaseNo}`, date: new Date().toISOString() });
+      const prevTx = state.transactions[0] || null;
+      const tx = { id: uid(), batchId: purBatch, type: 'add', productId: p.id, productName: p.name, quantity: l.qty, serialNumbers: [], source: 'purchase', note: `Purchase · ${purchase.purchaseNo}`, date: new Date().toISOString() };
+      state.transactions.unshift(tx);
+      if (window.SF && SF.signTransaction) SF.signTransaction(tx, prevTx);
     }
   });
   saveState(); render(); closePurchaseModal();
@@ -4295,15 +4548,16 @@ function handleProductSave(e) {
   } else {
     let created = null;
     if (qty > 0) {
-      const res = addStockEntry({ productId: null, name, sku, category, unitPrice, costPrice, barcode, quantity: qty, source: 'manual', note: 'Product created', partNumber: part, brand: brand, vehicleCompatibility: vehicle });
+      const res = addStockEntry({ productId: null, name, sku, category, unitPrice, costPrice, barcode, quantity: qty, lowStockThreshold: threshold, source: 'manual', note: 'Product created', partNumber: part, brand: brand, vehicleCompatibility: vehicle });
       if (!res.ok) return;
       created = res.product;
     } else {
-      created = { id: 'p-' + uid(), name, sku: sku || ('SKU-' + uid().slice(0, 6)).toUpperCase(), category, unitPrice: num(unitPrice), costPrice: num(costPrice) || 0, barcode, quantity: 0, lowStockThreshold: threshold, partNumber: part, brand: brand, vehicleCompatibility: vehicle, createdAt: new Date().toISOString() };
+      created = { id: 'p-' + uid(), name, sku: (sku && sku.trim()) ? sku.trim() : generateUniqueSku(name), category, unitPrice: num(unitPrice), costPrice: num(costPrice) || 0, barcode, quantity: 0, lowStockThreshold: threshold, partNumber: part, brand: brand, vehicleCompatibility: vehicle, createdAt: new Date().toISOString() };
       state.products.push(created);
       saveState();
+      render();
     }
-    closeProductModal(); showSuccess('✅ Product Created!', created.name + ' is now in your Stock list', 'stock');
+    closeProductModal(); showSuccess('Product Created!', created.name + ' is now in your Stock list', 'stock');
   }
 }
 
@@ -4433,9 +4687,13 @@ function handleAction(e) {
     case 'tx-page': txPage = Math.max(1, parseInt(el.dataset.page, 10) || 1); renderTransactions(); return;
     case 'bulk-add-qty': runBulkAction('add5'); return;
     case 'bulk-set-cat': runBulkAction('category'); return;
+    case 'bulk-print-labels': runBulkAction('labels'); return;
     case 'bulk-export-csv': runBulkAction('export'); return;
     case 'bulk-delete': runBulkAction('delete'); return;
     case 'bulk-clear': runBulkAction('clear'); return;
+    case 'auto-po': openAutoPurchaseOrder(); return;
+    case 'copy-wa-order': copyWhatsAppReorder(); return;
+    case 'load-demo': loadHackathonDemo(); return;
     case 'verify-audit': verifyAuditIntegrityUi(); return;
     case 'cmd-open': openCmdPalette(); return;
     case 'cmd-run': { const idx = parseInt(el.dataset.idx, 10); if (!isNaN(idx)) runCmdItem(idx); return; }
@@ -4836,8 +5094,9 @@ function renderSettings() {
         <input id="set-low-default" type="number" min="0" step="1" value="${lowDef}">
         <p class="hint">Applied to newly created products</p>
       </div>
-      <div class="field" style="justify-content:flex-end">
-        <button type="button" class="btn" data-action="tour-open">Replay Onboarding Tour</button>
+      <div class="field" style="justify-content:flex-end;flex-direction:row;align-items:flex-end;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn" data-action="tour-open">Replay Tour</button>
+        <button type="button" class="btn btn-soft-success" data-action="load-demo">Load Hackathon Demo</button>
       </div>
     </div>
 
@@ -4976,6 +5235,9 @@ function buildCommandItems(query) {
     { label: 'Toggle Dark / Light Appearance', sub: 'Switch color theme', run: () => toggleTheme() },
     { label: 'Export Inventory (CSV)', sub: 'Download full stock report', run: () => exportStockCsv() },
     { label: 'Verify Audit Log Integrity', sub: 'Check SHA-256 hash chain', run: () => verifyAuditIntegrityUi() },
+    { label: 'Auto-Generate Purchase Order', sub: 'Pre-fill PO from Smart Reorder Forecast', run: () => openAutoPurchaseOrder() },
+    { label: 'Print Barcode Labels (All Products)', sub: 'Printable Code-39 shelf labels', run: () => printBarcodeLabels(state.products) },
+    { label: 'Load Hackathon Showcase Demo', sub: '12 realistic products + 7-day analytics', run: () => loadHackathonDemo() },
     { label: 'Start Onboarding Tour', sub: 'Quick 4-step walkthrough', run: () => openTour() },
   ];
   const prodHits = state.products
