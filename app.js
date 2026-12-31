@@ -11,7 +11,11 @@ let cloudPushTimer = null;
 let cloudSessionEmail = null;
 let cloudAuthEmail = '';
 let cloudAuthStage = 'email';
-const bill = { file: null, progress: 0, busy: false, parsed: null, mode: 'add', previewUrl: '' };
+const bill = { file: null, lastFile: null, progress: 0, busy: false, parsed: null, mode: 'add', previewUrl: '', engine: '' };
+let serverAiAvailable = false;
+let serverAiProvider = '';
+let billAiDrawerOpen = false;
+let billTextDrawerOpen = false;
 
 const tesseractLib = window.Tesseract || null;
 const createWorker = tesseractLib ? tesseractLib.createWorker.bind(tesseractLib) : null;
@@ -117,6 +121,23 @@ function loadAiConfig() {
 }
 function saveAiConfig(cfg) {
   try { localStorage.setItem(AI_CFG_KEY, JSON.stringify({ provider: cfg.provider || 'none', apiKey: cfg.apiKey || '', model: cfg.model || '' })); } catch (e) {}
+}
+function isAiVisionReady() {
+  const cfg = loadAiConfig();
+  return !!(serverAiAvailable || cfg.provider === 'server' || (cfg.apiKey && (cfg.provider === 'gemini' || cfg.provider === 'openai')));
+}
+async function probeServerAiVision() {
+  try {
+    if (typeof fetch !== 'function' || (typeof location !== 'undefined' && location.protocol === 'file:')) return;
+    const r = await withTimeout(fetch('/api/health', { cache: 'no-store' }), 4000);
+    if (!r || !r.ok) return;
+    const j = await r.json();
+    if (j && j.serverAiVision && j.serverAiVision.enabled) {
+      serverAiAvailable = true;
+      serverAiProvider = j.serverAiVision.provider || 'gemini';
+      if ((currentPage === 'add' && addTab === 'bill') || (currentPage === 'deduct' && deductTab === 'bill')) render();
+    }
+  } catch (e) {}
 }
 
 /* ---------------- utils ---------------- */
@@ -1095,6 +1116,92 @@ function stockSearchInput(q) {
   _debouncedStockFilter(q);
 }
 
+function renderBillUploadCard(mode) {
+  const isDeduct = mode === 'deduct';
+  const fileId = isDeduct ? 'deduct-bill-file' : 'bill-file';
+  const camId = isDeduct ? 'deduct-bill-camera' : 'bill-camera';
+  const dzId = isDeduct ? 'deduct-bill-dropzone' : 'bill-dropzone';
+  const aiCfg = loadAiConfig();
+  const aiReady = isAiVisionReady();
+  const aiLabel = serverAiAvailable
+    ? `AI Vision Active (${esc(serverAiProvider || 'server')}) — Handwritten, PDFs & Photos`
+    : (aiReady ? `AI Vision Active (${esc(aiCfg.provider === 'openai' ? 'OpenAI' : 'Gemini')}) — Handwritten, PDFs & Photos` : '');
+
+  const aiBanner = aiReady
+    ? `<div class="ai-status-bar active">
+        <span><strong>${aiLabel}</strong></span>
+        <button type="button" class="btn btn-sm" data-action="bill-ai-toggle">${billAiDrawerOpen ? 'Hide' : 'Configure'}</button>
+      </div>`
+    : `<div class="ai-status-bar">
+        <span>Printed PDFs, photos &amp; Excel work offline. <strong>Handwritten bill?</strong> Enable free Gemini Vision.</span>
+        <button type="button" class="btn btn-sm" data-action="bill-ai-toggle">${billAiDrawerOpen ? 'Close' : 'Enable AI Vision'}</button>
+      </div>`;
+
+  const aiDrawer = billAiDrawerOpen ? `<div class="bill-inline-drawer" id="bill-ai-drawer">
+    <div class="form-grid">
+      <div class="field" style="margin-bottom:6px">
+        <label>AI Vision Provider (Reads Cursive Handwriting &amp; Any PDF)</label>
+        <select id="qai-provider">
+          <option value="gemini" ${aiCfg.provider === 'gemini' || aiCfg.provider === 'none' ? 'selected' : ''}>Google Gemini 2.5 Flash — Free Tier (Recommended)</option>
+          <option value="openai" ${aiCfg.provider === 'openai' ? 'selected' : ''}>OpenAI GPT-4o-mini</option>
+          <option value="server" ${aiCfg.provider === 'server' ? 'selected' : ''}>Server Proxy (/api/vision)</option>
+          <option value="none" ${aiCfg.provider === 'none' ? '' : ''}>Off (Local PDF &amp; OCR Engine Only)</option>
+        </select>
+      </div>
+      <div class="field" style="margin-bottom:6px">
+        <label>API Key (saved only in your browser)</label>
+        <input id="qai-key" type="password" value="${esc(aiCfg.apiKey || '')}" placeholder="Paste AIza... or sk-... key">
+      </div>
+    </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:4px">
+      <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="muted" style="font-size:12px;text-decoration:underline">Get a free Gemini API key in 30s &rarr;</a>
+      <button type="button" class="btn btn-sm btn-primary" data-action="bill-ai-save" data-mode="${mode}">Test &amp; Save Key</button>
+    </div>
+  </div>` : '';
+
+  const textDrawer = billTextDrawerOpen ? `<div class="bill-inline-drawer" id="bill-text-drawer">
+    <div class="field" style="margin-bottom:8px">
+      <label>Paste WhatsApp Order, Cash Memo, or Bill Text</label>
+      <textarea id="bill-paste-text" rows="4" placeholder="Examples:&#10;5 Cement Bag 50kg @ 380&#10;10 PVC Pipe 2in @ 145&#10;Bosch Grinder - 2 pcs&#10;or single line: 5 cement bag, 10 pvc pipe, 2x grinder"></textarea>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px">
+      <button type="button" class="btn btn-sm" data-action="bill-text-toggle">Cancel</button>
+      <button type="button" class="btn btn-sm btn-primary" data-action="bill-parse-text" data-mode="${mode}">Analyze Text &amp; Review</button>
+    </div>
+  </div>` : '';
+
+  return `<div class="card" style="max-width:740px">
+    <h3>${isDeduct ? 'Deduct Stock from Sales or Dispatch Bill' : 'Add Stock from Bill or Spreadsheet'}</h3>
+    <div class="step-strip">
+      <div class="step-pill"><strong>1. Upload / Paste</strong>Photo, PDF, Handwritten, Excel, or Ctrl+V</div>
+      <div class="step-pill"><strong>2. Smart Extraction</strong>2D Table + Math Check + AI Vision</div>
+      <div class="step-pill"><strong>3. Review &amp; Confirm</strong>${isDeduct ? 'Live before &rarr; after &amp; shortage check' : 'Edit any quantity, then add all'}</div>
+    </div>
+    ${aiBanner}
+    ${aiDrawer}
+    <div class="dropzone ${isDeduct ? 'deduct-zone' : ''}" id="${dzId}" data-action="bill-dropzone" data-mode="${mode}">
+      <div class="dz-icon-wrap">${IC.upload}</div>
+      <div class="strong" style="font-size:14.5px">${isDeduct ? 'Drop sales / dispatch bill here, click to browse, or press Ctrl+V' : 'Drop purchase bill here, click to browse, or press Ctrl+V'}</div>
+      <div class="muted" style="font-size:12.5px;margin-top:4px">${isDeduct ? 'Handles Tally/GST PDFs, phone photos, handwritten bills &amp; spreadsheets' : 'Extracts line items, quantities &amp; rates cleanly without scrambling'}</div>
+      <div class="format-tags">
+        <span class="format-tag">JPG / PNG</span>
+        <span class="format-tag">PDF (Multi-Page)</span>
+        <span class="format-tag">Handwritten</span>
+        <span class="format-tag">XLSX / CSV</span>
+        <span class="format-tag">Ctrl+V Paste</span>
+      </div>
+    </div>
+    <input type="file" id="${fileId}" accept="image/*,.pdf,.csv,.xlsx,.xls,.tsv,.txt" style="display:none" onchange="billFileSelected(this, '${mode}')">
+    <input type="file" id="${camId}" accept="image/*" capture="environment" style="display:none" onchange="billFileSelected(this, '${mode}')">
+    <div class="bill-sample-bar">
+      <button type="button" class="btn btn-sm" data-action="bill-camera" data-mode="${mode}"><span class="ic">${IC.camera}</span> Take Photo</button>
+      <button type="button" class="btn btn-sm" data-action="bill-text-toggle"><span class="ic">${IC.edit}</span> Paste Text / WhatsApp</button>
+      <button type="button" class="btn btn-sm" data-action="bill-sample" data-mode="${mode}"><span class="ic">${IC.sparkles}</span> Try Sample ${isDeduct ? 'Sales' : 'Purchase'} Bill</button>
+    </div>
+    ${textDrawer}
+  </div>`;
+}
+
 /* ---------------- add stock ---------------- */
 function renderAddStock() {
   let html = `<div class="tabs">
@@ -1135,32 +1242,7 @@ function renderAddStock() {
       <button type="submit" class="btn btn-primary btn-lg">➕ Add to Stock</button>
     </form>`;
   } else {
-    html += `<div class="card" style="max-width:720px">
-      <h3>Add Stock from Bill or Spreadsheet</h3>
-      <div class="step-strip">
-        <div class="step-pill"><strong>1. Upload Document</strong>Photo, receipt, PDF, Excel, or CSV</div>
-        <div class="step-pill"><strong>2. Automatic Match</strong>Reads items &amp; links existing SKUs</div>
-        <div class="step-pill"><strong>3. Review &amp; Confirm</strong>Edit any quantity, then add all</div>
-      </div>
-      <div class="dropzone" id="bill-dropzone" data-action="bill-dropzone" data-mode="add">
-        <div class="dz-icon-wrap">${IC.upload}</div>
-        <div class="strong" style="font-size:14.5px">Drop purchase bill here or click to browse</div>
-        <div class="muted" style="font-size:12.5px;margin-top:4px">Extracts line items, quantities &amp; rates automatically</div>
-        <div class="format-tags">
-          <span class="format-tag">JPG / PNG</span>
-          <span class="format-tag">PDF</span>
-          <span class="format-tag">XLSX</span>
-          <span class="format-tag">CSV</span>
-        </div>
-      </div>
-      <input type="file" id="bill-file" accept="image/*,.pdf,.csv,.xlsx,.xls,.tsv,.txt" style="display:none" onchange="billFileSelected(this, 'add')">
-      <input type="file" id="bill-camera" accept="image/*" capture="environment" style="display:none" onchange="billFileSelected(this, 'add')">
-      <div class="bill-sample-bar">
-        <button type="button" class="btn btn-sm" data-action="bill-camera" data-mode="add"><span class="ic">${IC.camera}</span> Take Photo</button>
-        <button type="button" class="btn btn-sm" data-action="bill-sample" data-mode="add"><span class="ic">${IC.sparkles}</span> Try Sample Purchase Bill</button>
-        <button type="button" class="btn btn-sm" data-action="nav-settings"><span class="ic">${IC.sliders}</span> AI Vision OCR Settings</button>
-      </div>
-    </div>`;
+    html += renderBillUploadCard('add');
   }
 
   $('page').innerHTML = html;
@@ -1246,79 +1328,100 @@ function setBillProgress(pct, label) {
   document.getElementById('modal-bill-progress-text').textContent = label || (Math.round(pct) + '%');
 }
 
-/* Optional AI Vision boost: tries server-side /api/vision first (keeps API keys on server),
-   then falls back to user's local browser key if configured, then offline Tesseract.js */
-async function extractBillWithAI(file) {
+/* Universal AI Vision extractor (Images + PDFs + Handwritten Bills) via BillEngine */
+async function extractBillWithAI(file, mimeOverride) {
   const cfg = loadAiConfig();
-  const buf = await file.arrayBuffer();
-  const bytes = new Uint8Array(buf);
-  let bin = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-  const b64 = btoa(bin);
-  const mime = file.type || 'image/png';
+  const mime = mimeOverride || file.type || (/\.pdf$/i.test(file.name || '') ? 'application/pdf' : 'image/png');
+  const fullCfg = Object.assign({}, cfg, { serverAvailable: serverAiAvailable });
 
-  // 1. Try server-side proxy (/api/vision) if user selected server/AI mode
-  if (cfg.provider === 'server' || (cfg.provider !== 'none' && !cfg.apiKey)) {
-    try {
-      const resp = await fetch('/api/vision', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mime, imageBase64: b64, provider: cfg.provider }),
-      });
-      if (resp.ok) {
-        const j = await resp.json();
-        if (j && Array.isArray(j.items) && j.items.length) return j.items;
-      }
-    } catch (e) {}
-  }
-
-  if (!cfg.apiKey || (cfg.provider !== 'gemini' && cfg.provider !== 'openai')) return null;
-  const prompt = 'Extract every purchased/sold product line item from this bill. Do NOT include subtotals, grand totals, GST/tax, shipping, or headers. Return ONLY a JSON array of objects with keys: "sku" (string or ""), "name" (string), "qty" (positive number), "price" (unit price number or 0).';
-  try {
-    let text = '';
-    if (cfg.provider === 'gemini') {
-      const model = (cfg.model || 'gemini-2.5-flash').trim();
-      const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(cfg.apiKey), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mime, data: b64 } }] }],
-          generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
-        }),
-      });
-      if (!resp.ok) return null;
-      const j = await resp.json();
-      text = j?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    } else {
-      const model = (cfg.model || 'gpt-4o-mini').trim();
-      const resp = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.apiKey },
-        body: JSON.stringify({
-          model,
-          temperature: 0.1,
-          messages: [
-            { role: 'system', content: prompt },
-            { role: 'user', content: [{ type: 'text', text: 'Extract all line items as JSON array.' }, { type: 'image_url', image_url: { url: 'data:' + mime + ';base64,' + b64 } }] },
-          ],
-        }),
-      });
-      if (!resp.ok) return null;
-      const j = await resp.json();
-      text = j?.choices?.[0]?.message?.content || '';
+  if (window.BillEngine && BillEngine.extractWithAiVision) {
+    // OpenAI Chat Completions only accepts images — if user has OpenAI key & uploads PDF, render pages to PNGs first!
+    if (mime === 'application/pdf' && cfg.provider === 'openai' && cfg.apiKey && !serverAiAvailable) {
+      try {
+        const pdfjs = await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js', 'pdfjsLib', 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js');
+        pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+        const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+        const all = [];
+        for (let p = 1; p <= Math.min(pdf.numPages, 3); p++) {
+          const page = await pdf.getPage(p);
+          const vp = page.getViewport({ scale: 1.7 });
+          const c = document.createElement('canvas');
+          c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+          const ok = await renderPdfPage(page, vp, c, 30000);
+          if (!ok) continue;
+          const blob = await new Promise(res => c.toBlob(res, 'image/png'));
+          if (blob) {
+            const out = await BillEngine.extractWithAiVision(blob, 'image/png', state.products, fullCfg);
+            if (out && out.items && out.items.length) all.push.apply(all, out.items);
+          }
+        }
+        return all.length ? { items: all, engine: 'AI Vision (OpenAI PDF)' } : null;
+      } catch (e) { return null; }
     }
-    const m = text.match(/\[[\s\S]*\]/);
-    const arr = JSON.parse(m ? m[0] : text);
-    if (!Array.isArray(arr) || !arr.length) return null;
-    return arr.map(it => ({
-      name: String(it.name || '').trim(),
-      sku: String(it.sku || '').trim(),
-      qty: num(it.qty) || 1,
-      price: num(it.price) || 0,
-    })).filter(it => it.name && it.qty > 0);
-  } catch (e) {
-    return null;
+    return await BillEngine.extractWithAiVision(file, mime, state.products, fullCfg);
   }
+  return null;
+}
+
+async function saveAndTestQuickAi() {
+  const provider = (document.getElementById('qai-provider') || {}).value || 'none';
+  const apiKey = ((document.getElementById('qai-key') || {}).value || '').trim();
+  const prev = loadAiConfig();
+  if (provider === 'none' || provider === 'server') {
+    saveAiConfig({ provider, apiKey: provider === 'none' ? '' : apiKey, model: prev.model || '' });
+    billAiDrawerOpen = false;
+    toast(provider === 'server' ? 'Switched to Server AI Vision proxy' : 'Switched to Local PDF & OCR Engine', 'success');
+    render();
+    return;
+  }
+  if (!apiKey) {
+    toast('Paste your Gemini or OpenAI API key first', 'error');
+    return;
+  }
+  toast('Testing API key…', 'info');
+  try {
+    let ok = false;
+    if (provider === 'gemini') {
+      const r = await withTimeout(fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + encodeURIComponent(apiKey), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contents: [{ parts: [{ text: 'Reply with OK' }] }], generationConfig: { maxOutputTokens: 4 } }),
+      }), 10000);
+      ok = !!(r && r.ok);
+    } else if (provider === 'openai') {
+      const r = await withTimeout(fetch('https://api.openai.com/v1/models', {
+        headers: { Authorization: 'Bearer ' + apiKey },
+      }), 10000);
+      ok = !!(r && r.ok);
+    }
+    if (!ok) {
+      toast('API key test failed — check the key and try again', 'error');
+      return;
+    }
+    saveAiConfig({ provider, apiKey, model: provider === 'gemini' ? 'gemini-2.5-flash' : 'gpt-4o-mini' });
+    billAiDrawerOpen = false;
+    toast('AI Vision verified & active! Upload any handwritten bill or PDF.', 'success');
+    render();
+  } catch (e) {
+    toast('Could not reach AI provider (check internet)', 'error');
+  }
+}
+
+function runBillTextAnalysis(mode) {
+  const el = document.getElementById('bill-paste-text');
+  const raw = el ? el.value.trim() : '';
+  if (!raw) { toast('Paste some items or bill text first', 'error'); return; }
+  bill.mode = mode === 'deduct' ? 'deduct' : 'add';
+  bill.lastFile = null;
+  bill.commitKey = 'commit-' + uid();
+  billItems = [];
+  billMeta = { hasGst: false, gstin: '', rawText: raw, kind: 'text' };
+  const rescanBtn = document.getElementById('bill-rescan-hc');
+  if (rescanBtn) rescanBtn.classList.add('hidden');
+  let items = (window.BillEngine && BillEngine.parseQuickTextOrder) ? BillEngine.parseQuickTextOrder(raw) : [];
+  if (!items.length) items = parseBillItems(raw);
+  billTextDrawerOpen = false;
+  finishBillAnalysis(items, 'Quick Text Order');
 }
 
 /* Generate a realistic printed invoice PNG on Canvas so anyone can test Add/Deduct OCR in 1 click */
@@ -1403,9 +1506,10 @@ function runSampleBillTest(mode) {
   }, 'image/png');
 }
 
-/* route the uploaded file by type: image / pdf / csv / excel */
-async function runBillAnalysis(file, mode) {
+/* route the uploaded file by type: image / pdf / csv / excel with Universal BillEngine v48 */
+async function runBillAnalysis(file, mode, opts) {
   if (!file) return;
+  opts = opts || {};
   if (bill.busy) { toast('A bill is already being analyzed — please wait', 'info'); return; }
   if (window.SF && SF.validateUpload) {
     const v = SF.validateUpload(file, 'bill');
@@ -1413,6 +1517,7 @@ async function runBillAnalysis(file, mode) {
   }
   const ocrStarted = Date.now();
   bill.busy = true;
+  bill.lastFile = file;
   bill.mode = mode === 'deduct' ? 'deduct' : 'add';
   bill.commitKey = 'commit-' + uid();
   billItems = [];
@@ -1420,7 +1525,13 @@ async function runBillAnalysis(file, mode) {
   if (bill.previewUrl) { try { URL.revokeObjectURL(bill.previewUrl); } catch (e) {} bill.previewUrl = ''; }
   const pw = document.getElementById('bill-preview-wrap');
   const pi = document.getElementById('bill-preview-img');
-  if (file.type && file.type.indexOf('image/') === 0 && pw && pi) {
+  const isImage = !!(file.type && file.type.indexOf('image/') === 0);
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  const isPdf = ext === 'pdf' || file.type === 'application/pdf';
+  const rescanBtn = document.getElementById('bill-rescan-hc');
+  if (rescanBtn) rescanBtn.classList.toggle('hidden', !(isImage || isPdf));
+
+  if (isImage && pw && pi) {
     bill.previewUrl = URL.createObjectURL(file);
     pi.src = bill.previewUrl;
     pw.classList.remove('hidden');
@@ -1431,48 +1542,74 @@ async function runBillAnalysis(file, mode) {
   document.getElementById('modal-bill').removeAttribute('hidden');
   setBillProgress(2, 'Starting…');
   const runId = (bill.runId = (bill.runId || 0) + 1);
-  // safety net: if a very slow scan / throttled tab hangs the pipeline, never leave the modal stuck
   const watchdog = setTimeout(function () {
     if (!bill.busy || bill.runId !== runId) return;
     bill.busy = false;
     setBillProgress(0);
-    setBillStatus('⚠️ This bill is taking too long to read.<br><span style="font-size:12px">Keep this app open in the foreground and try again, or upload a sharper photo. You can also add items with ＋ Add Row.</span>');
+    setBillStatus('⚠️ This bill is taking too long to read.<br><span style="font-size:12px">Keep this app open in the foreground and try again, or try High-Contrast Re-scan. You can also add items with ＋ Add Row.</span>');
   }, 180000);
-  const ext = (file.name.split('.').pop() || '').toLowerCase();
   try {
     let text = '';
     let rows = null;
     let rowsBox = null;
-    if (file.type && file.type.indexOf('image/') === 0) {
+    let engineItems = [];
+    let engineTag = '';
+
+    // 1. Try Multimodal AI Vision FIRST for BOTH Images AND PDFs (handles handwriting, complex tables & scans!)
+    if (!opts.skipAi && (isImage || isPdf) && isAiVisionReady()) {
+      setBillStatus('Analyzing with AI Vision (supports handwritten bills, PDFs & photos)…');
+      setBillProgress(35, 'AI Vision reading line items…');
+      const aiRes = await extractBillWithAI(file, isPdf ? 'application/pdf' : (file.type || 'image/png'));
+      if (aiRes && aiRes.items && aiRes.items.length) {
+        billMeta.rawText = 'Extracted via ' + (aiRes.engine || 'AI Vision');
+        if (window.SF && SF.recordLatency) SF.recordLatency('ocr', Date.now() - ocrStarted);
+        finishBillAnalysis(aiRes.items, aiRes.engine || 'AI Vision');
+        clearTimeout(watchdog);
+        bill.busy = false;
+        return;
+      }
+    }
+
+    if (isImage) {
       billMeta.kind = 'image';
-      const aiCfg = loadAiConfig();
-      if (aiCfg.provider === 'server' || (aiCfg.apiKey && (aiCfg.provider === 'gemini' || aiCfg.provider === 'openai'))) {
-        setBillStatus('Reading bill with AI Vision…');
-        setBillProgress(35, 'Analyzing with AI Vision…');
-        const aiItems = await extractBillWithAI(file);
-        if (aiItems && aiItems.length) {
-          billMeta.rawText = 'Extracted via AI Vision (' + aiCfg.provider + ')';
-          if (window.SF && SF.recordLatency) SF.recordLatency('ocr', Date.now() - ocrStarted);
-          finishBillAnalysis(aiItems, 'image (AI Vision)');
-          clearTimeout(watchdog);
-          bill.busy = false;
-          return;
+      const pass1Mode = opts.highContrast ? 'binarize' : 'soft';
+      setBillStatus(opts.highContrast ? 'High-Contrast Shadow Removal OCR…' : 'Enhancing lighting & reading bill image…');
+      const o = await ocrToRows(file, setBillProgress, null, pass1Mode);
+      text = o.text; rowsBox = o.rows;
+      if (window.BillEngine && rowsBox && rowsBox.length) {
+        engineItems = BillEngine.extractItemsFromPageRows(rowsBox, null).items || [];
+      }
+      engineTag = opts.highContrast ? 'High-Contrast OCR' : 'Local OCR · 2D Table';
+
+      // Auto Dual-Pass Retry: if Pass 1 ('soft') found 0 items, retry with adaptive shadow-removal binarization!
+      if (!engineItems.length && !opts.highContrast) {
+        const legacyTry = (rowsBox && rowsBox.length) ? parseBillRows(rowsBox) : [];
+        const textTry = legacyTry.length ? legacyTry : parseBillItems(text);
+        if (!textTry.length) {
+          setBillStatus('Retrying with High-Contrast Shadow Removal…');
+          setBillProgress(55, 'Pass 2: High-contrast shadow removal…');
+          const o2 = await ocrToRows(file, setBillProgress, null, 'binarize');
+          const e2 = (window.BillEngine && o2.rows && o2.rows.length) ? (BillEngine.extractItemsFromPageRows(o2.rows, null).items || []) : [];
+          const l2 = e2.length ? e2 : ((o2.rows && o2.rows.length) ? parseBillRows(o2.rows) : []);
+          const t2 = l2.length ? l2 : parseBillItems(o2.text);
+          if (t2.length) {
+            text = o2.text; rowsBox = o2.rows; engineItems = e2;
+            engineTag = 'High-Contrast OCR (Pass 2)';
+          }
         }
       }
-      setBillStatus('🖨️ Reading the bill image (running text recognition)…');
-      const o = await ocrToRows(file, setBillProgress);
-      text = o.text; rowsBox = o.rows;
-    } else if (ext === 'pdf' || file.type === 'application/pdf') {
+    } else if (isPdf) {
       billMeta.kind = 'pdf';
-      setBillStatus('📑 Reading PDF…');
-      const res = await pdfBillText(file, setBillProgress);
-      text = res.text; rowsBox = res.rows;
+      setBillStatus(opts.highContrast ? 'Rendering PDF pages with High-Contrast OCR…' : 'Reading PDF layout & table columns…');
+      const res = await pdfBillText(file, setBillProgress, !!opts.highContrast, opts.highContrast ? 'binarize' : 'soft');
+      text = res.text; rowsBox = res.rows; engineItems = res.items || [];
+      engineTag = res.engine || (opts.highContrast ? 'PDF High-Contrast OCR' : 'PDF Smart Table');
     } else if (ext === 'csv' || ext === 'txt' || ext === 'tsv') {
       billMeta.kind = 'spreadsheet';
       rows = parseCsvRows(await file.text());
     } else if (ext === 'xlsx' || ext === 'xls') {
       billMeta.kind = 'spreadsheet';
-      setBillStatus('📊 Reading spreadsheet…');
+      setBillStatus('Reading spreadsheet…');
       await loadScriptOnce('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js', 'XLSX', 'https://unpkg.com/xlsx@0.18.5/dist/xlsx.full.min.js');
       const buf = await file.arrayBuffer();
       const wb = window.XLSX.read(buf, { type: 'array' });
@@ -1481,29 +1618,33 @@ async function runBillAnalysis(file, mode) {
     } else {
       throw new Error('Unsupported file — use a bill photo, PDF, Excel (xlsx/xls) or CSV');
     }
+
     if (rows !== null) {
       billMeta.rawText = rows.map(r => r.join(' | ')).join('\n');
       setBillProgress(80, 'Mapping columns…');
       const items = mapSheetRows(rows);
-      finishBillAnalysis(items, 'spreadsheet');
+      finishBillAnalysis(items, 'Spreadsheet');
     } else {
-      setBillProgress(85, 'Finding products…');
+      setBillProgress(88, 'Verifying items & quantities…');
       billMeta.rawText = text;
-      let items = (rowsBox && rowsBox.length) ? parseBillRows(rowsBox) : [];
-      if (!items.length) items = parseBillItems(text);
-      if (!items.length && billMeta.kind === 'pdf') {
-        setBillStatus('PDF text not readable — reading the pages like a photo…');
+      let items = engineItems && engineItems.length ? engineItems : [];
+      if (!items.length && rowsBox && rowsBox.length) items = parseBillRows(rowsBox);
+      if (!items.length && text) items = parseBillItems(text);
+      if (!items.length && billMeta.kind === 'pdf' && !opts.highContrast) {
+        setBillStatus('Scanned PDF detected — running High-Contrast OCR on pages…');
         try {
-          const o = await pdfBillText(file, setBillProgress, true);
+          const o = await pdfBillText(file, setBillProgress, true, 'binarize');
           if (o.text) billMeta.rawText = o.text;
-          items = (o.rows && o.rows.length) ? parseBillRows(o.rows) : [];
+          items = (o.items && o.items.length) ? o.items : [];
+          if (!items.length && o.rows && o.rows.length) items = parseBillRows(o.rows);
           if (!items.length && o.text) items = parseBillItems(o.text);
+          if (items.length) engineTag = 'PDF High-Contrast OCR';
         } catch (e2) {
           if (e2 && /could not be drawn/i.test(String(e2.message))) throw e2;
         }
       }
       if (window.SF && SF.recordLatency) SF.recordLatency('ocr', Date.now() - ocrStarted);
-      finishBillAnalysis(items, billMeta.kind === 'image' ? 'image' : 'pdf');
+      finishBillAnalysis(items, engineTag || (billMeta.kind === 'image' ? 'Local OCR' : 'PDF Smart Table'));
     }
   } catch (err) {
     setBillProgress(0);
@@ -1602,35 +1743,46 @@ async function renderPdfPage(page, viewport, canvas, timeoutMs) {
   }
 }
 
-async function ocrToRows(src, onProgress, sharedWorker) {
+async function ocrToRows(src, onProgress, sharedWorker, enhanceMode) {
   const own = !sharedWorker;
   const worker = sharedWorker || await makeOcrWorker(onProgress);
-  const pre = await prepImage(src);
+  const pre = (window.BillEngine && BillEngine.enhanceBillImage)
+    ? await BillEngine.enhanceBillImage(src, enhanceMode || 'soft')
+    : await prepImage(src);
   const rec = await withTimeout(worker.recognize(pre), 60000);
-  if (!rec) { const empty = { text: '', rows: [] }; return empty; }
+  if (!rec) { if (own) await worker.terminate(); return { text: '', rows: [] }; }
   const { data } = rec;
   if (own) await worker.terminate();
-  const words = [];
+  const boxes = [];
   (data.blocks || []).forEach(b => (b.paragraphs || []).forEach(pa => (pa.lines || []).forEach(l => (l.words || []).forEach(w => {
-    if (w && w.text && w.text.trim()) words.push({ x: w.bbox ? (w.bbox.x0 + w.bbox.x1) / 2 : 0, y: w.bbox ? (w.bbox.y0 + w.bbox.y1) / 2 : 0, s: w.text.trim() });
+    if (w && w.text && w.text.trim()) {
+      const bb = w.bbox || { x0: 0, x1: 10, y0: 0, y1: 12 };
+      boxes.push({ x0: bb.x0, x1: bb.x1, y0: bb.y0, y1: bb.y1, x: (bb.x0 + bb.x1) / 2, y: (bb.y0 + bb.y1) / 2, s: w.text.trim() });
+    }
   }))));
-  if (words.length >= 3) return { text: data.text || '', rows: clusterWordsToRows(words) };
-  // fallback: no word boxes → plain text lines with x unknown
+  if (boxes.length >= 3) {
+    const clustered = (window.BillEngine && BillEngine.clusterBoxesToRows)
+      ? BillEngine.clusterBoxesToRows(boxes, true)
+      : clusterWordsToRows(boxes);
+    return { text: data.text || '', rows: clustered };
+  }
   const text = data.text || '';
-  return { text, rows: text.split(/\r?\n/).map(l => l.trim().split(/\s+/).map(s => ({ x: 0, s }))).map(r => r.filter(w => w.s)).filter(r => r.length) };
+  return { text, rows: text.split(/\r?\n/).map(l => l.trim().split(/\s+/).map(s => ({ x: 0, x0: 0, x1: 10, xc: 5, y0: 0, y1: 12, yc: 6, h: 12, s }))).map(r => r.filter(w => w.s)).filter(r => r.length) };
 }
 
 async function ocrToText(file, onProgress) { return (await ocrToRows(file, onProgress)).text; }
 
-/* PDF: try the embedded text layer first (instant, accurate); if it is a scanned PDF (no text
-   layer), render the pages and OCR them. forceOcr skips the text layer entirely. */
-async function pdfBillText(file, onProgress, forceOcr) {
+/* PDF: process EACH page independently with BillEngine (inheriting Page 1 column spans onto Page 2+),
+   so multi-page Tally/GST PDFs NEVER scramble rows across pages! */
+async function pdfBillText(file, onProgress, forceOcr, enhanceMode) {
   const pdfjs = await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js', 'pdfjsLib', 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js');
   pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
   const buf = await file.arrayBuffer();
   const pdf = await pdfjs.getDocument({ data: new Uint8Array(buf) }).promise;
   let text = '';
   let rows = [];
+  let items = [];
+  let inheritedStruct = null;
   let needsOcr = [];
   const maxPages = Math.min(pdf.numPages, 6);
   for (let i = 1; i <= maxPages; i++) {
@@ -1640,18 +1792,27 @@ async function pdfBillText(file, onProgress, forceOcr) {
     let pageRows = [];
     try {
       const tc = await page.getTextContent();
-      pageRows = textContentToRows(tc);
+      pageRows = (window.BillEngine && BillEngine.pdfTextContentToRows) ? BillEngine.pdfTextContentToRows(tc) : textContentToRows(tc);
     } catch (e) { pageRows = []; }
     const pageText = pageRows.map(r => r.map(w => w.s).join(' ')).join('\n');
-    // a real text layer has a decent amount of letters — otherwise it is a scan (image inside a PDF)
     const letters = (pageText.match(/[A-Za-z]/g) || []).length;
-    if (letters >= 30) { text += '\n' + pageText; rows = rows.concat(pageRows); }
-    else needsOcr.push(page);
+    if (letters >= 30) {
+      text += '\n' + pageText;
+      rows = rows.concat(pageRows);
+      if (window.BillEngine && BillEngine.extractItemsFromPageRows) {
+        const res = BillEngine.extractItemsFromPageRows(pageRows, inheritedStruct);
+        if (res.structure) inheritedStruct = res.structure;
+        if (res.items && res.items.length) items = items.concat(res.items);
+      }
+    } else {
+      needsOcr.push(page);
+    }
   }
-  if (!forceOcr && onProgress) onProgress(48, needsOcr.length ? 'Scanned page found — reading it like a photo…' : 'Building rows…');
+  if (!forceOcr && onProgress) onProgress(48, needsOcr.length ? 'Scanned page found — reading it like a photo…' : 'Verifying columns…');
   const ocrPages = needsOcr.slice(0, 4);
   let shared = null;
   let renderStalled = false;
+  let ocrStruct = inheritedStruct;
   try {
     if (ocrPages.length) shared = await makeOcrWorker(onProgress);
     let done = 0;
@@ -1660,24 +1821,29 @@ async function pdfBillText(file, onProgress, forceOcr) {
       if (onProgress) onProgress(50 + (done / ocrPages.length) * 30, 'Reading page ' + done + ' / ' + ocrPages.length + ' as image (OCR)…');
       try {
         const base = page.getViewport({ scale: 1 });
-        const scale = Math.max(1, Math.min(2, 1700 / Math.max(base.width, 1)));
+        const scale = Math.max(1.2, Math.min(2.2, 1800 / Math.max(base.width, 1)));
         const viewport = page.getViewport({ scale });
         const canvas = document.createElement('canvas');
         canvas.width = Math.round(viewport.width); canvas.height = Math.round(viewport.height);
         const painted = await renderPdfPage(page, viewport, canvas, 45000);
-        if (!painted) { renderStalled = true; continue; }   // draw stalled — skip this page instead of freezing
-        const o = await ocrToRows(canvas, onProgress, shared);
+        if (!painted) { renderStalled = true; continue; }
+        const o = await ocrToRows(canvas, onProgress, shared, enhanceMode || 'soft');
         text += '\n' + o.text;
         rows = rows.concat(o.rows);
-      } catch (e) { /* one bad page should not kill the whole bill */ }
+        if (window.BillEngine && BillEngine.extractItemsFromPageRows && o.rows && o.rows.length) {
+          const res = BillEngine.extractItemsFromPageRows(o.rows, ocrStruct);
+          if (res.structure) ocrStruct = res.structure;
+          if (res.items && res.items.length) items = items.concat(res.items);
+        }
+      } catch (e) {}
     }
   } finally {
-    if (shared) { try { await shared.terminate(); } catch (e) { /* ignore */ } }
+    if (shared) { try { await shared.terminate(); } catch (e) {} }
   }
   if (renderStalled && !rows.length && !text.trim()) {
     throw new Error('The PDF pages could not be drawn by the browser. Keep this app open in the foreground and try again.');
   }
-  return { text, rows };
+  return { text, rows, items, engine: ocrPages.length && !inheritedStruct ? 'PDF Scanned OCR' : 'PDF Smart Table' };
 }
 
 /* rebuild visual rows from pdf.js text items (same y = same row of {x, s} words).
@@ -2596,13 +2762,14 @@ function finishBillAnalysis(items, kind) {
   const rawEl = document.getElementById('bill-ocr-text');
   if (rawEl) rawEl.textContent = billMeta.rawText || '(no raw text)';
   const isDeduct = bill.mode === 'deduct';
+  const engineBadge = `<span class="engine-badge">${esc(kind || 'Scanner')}</span> `;
   if (items.length === 0) {
-    setBillStatus(`⚠️ I read the ${kind} but couldn't confidently find any product lines.<br><span style="font-size:12px">Add them manually with ＋ Add Row — or try a sharper photo, Excel sheet, or enable AI Vision OCR in Settings.</span>`);
+    setBillStatus(`${engineBadge}⚠️ Couldn't confidently extract product lines.<br><span style="font-size:12px">Try <strong>Re-scan (High Contrast)</strong> above, enable free <strong>Gemini AI Vision</strong> for handwritten bills, or add rows with ＋ Add Row.</span>`);
   } else {
     const found = matched.filter(m => m.productMatch).length;
     setBillStatus(isDeduct
-      ? `✅ Found <strong>${items.length} item${items.length > 1 ? 's' : ''}</strong> — ${found} matched to your stock, ${items.length - found} unmatched. Verify &amp; deduct.`
-      : `✅ Found <strong>${items.length} item${items.length > 1 ? 's' : ''}</strong> — ${items.length - found} new, ${found} already in your stock. Check the list &amp; add.`);
+      ? `${engineBadge}Found <strong>${items.length} item${items.length > 1 ? 's' : ''}</strong> — ${found} matched to your stock, ${items.length - found} unmatched. Verify &amp; deduct.`
+      : `${engineBadge}Found <strong>${items.length} item${items.length > 1 ? 's' : ''}</strong> — ${items.length - found} new, ${found} already in your stock. Check the list &amp; add.`);
   }
   openBillModal(matched);
   setTimeout(function () { const w = document.getElementById('modal-bill-progress-wrap'); if (w) w.classList.add('hidden'); }, 900);
@@ -3049,32 +3216,7 @@ function renderDeduct() {
   </div>`;
 
   if (deductTab === 'bill') {
-    html += `<div class="card" style="max-width:720px">
-      <h3>Deduct Stock from Sales or Dispatch Bill</h3>
-      <div class="step-strip">
-        <div class="step-pill"><strong>1. Upload Bill</strong>Sales invoice, receipt, PDF, or sheet</div>
-        <div class="step-pill"><strong>2. Verify Balances</strong>Live before → after stock preview</div>
-        <div class="step-pill"><strong>3. Safe Deduction</strong>Prevents accidental negative stock</div>
-      </div>
-      <div class="dropzone deduct-zone" id="deduct-bill-dropzone" data-action="bill-dropzone" data-mode="deduct">
-        <div class="dz-icon-wrap">${IC.upload}</div>
-        <div class="strong" style="font-size:14.5px">Drop sales / dispatch bill here or click to browse</div>
-        <div class="muted" style="font-size:12.5px;margin-top:4px">Matches existing inventory automatically &amp; flags shortages</div>
-        <div class="format-tags">
-          <span class="format-tag">JPG / PNG</span>
-          <span class="format-tag">PDF</span>
-          <span class="format-tag">XLSX</span>
-          <span class="format-tag">CSV</span>
-        </div>
-      </div>
-      <input type="file" id="deduct-bill-file" accept="image/*,.pdf,.csv,.xlsx,.xls,.tsv,.txt" style="display:none" onchange="billFileSelected(this, 'deduct')">
-      <input type="file" id="deduct-bill-camera" accept="image/*" capture="environment" style="display:none" onchange="billFileSelected(this, 'deduct')">
-      <div class="bill-sample-bar">
-        <button type="button" class="btn btn-sm" data-action="bill-camera" data-mode="deduct"><span class="ic">${IC.camera}</span> Take Photo</button>
-        <button type="button" class="btn btn-sm" data-action="bill-sample" data-mode="deduct"><span class="ic">${IC.sparkles}</span> Try Sample Sales Bill</button>
-        <button type="button" class="btn btn-sm" data-action="nav-settings"><span class="ic">${IC.sliders}</span> AI Vision OCR Settings</button>
-      </div>
-    </div>`;
+    html += renderBillUploadCard('deduct');
     $('page').innerHTML = html;
     setTopbarActions('');
     return html;
@@ -4858,6 +5000,11 @@ function handleAction(e) {
       return;
     }
     case 'bill-sample': runSampleBillTest(el.dataset.mode || 'add'); return;
+    case 'bill-ai-toggle': billAiDrawerOpen = !billAiDrawerOpen; render(); return;
+    case 'bill-text-toggle': billTextDrawerOpen = !billTextDrawerOpen; render(); return;
+    case 'bill-ai-save': saveAndTestQuickAi(); return;
+    case 'bill-parse-text': runBillTextAnalysis(el.dataset.mode || 'add'); return;
+    case 'bill-rescan-hc': if (bill.lastFile) runBillAnalysis(bill.lastFile, bill.mode, { highContrast: true, skipAi: true }); return;
     case 'tx-undo': undoTransaction(el.dataset.id); return;
     case 'backup-export': exportFullBackup(); return;
     case 'backup-import': { const inp = document.getElementById('backup-import-file'); if (inp) inp.click(); return; }
@@ -5791,6 +5938,28 @@ if (typeof window !== 'undefined' && window.addEventListener) {
   });
 }
 
+// Support Ctrl+V image paste directly into Bill Scanner on Add / Deduct pages
+document.addEventListener('paste', function (e) {
+  if (currentPage !== 'add' && currentPage !== 'deduct') return;
+  const tag = (document.activeElement || {}).tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+  const items = e.clipboardData && e.clipboardData.items;
+  if (!items) return;
+  for (let i = 0; i < items.length; i++) {
+    if (items[i].type && items[i].type.indexOf('image/') === 0) {
+      const f = items[i].getAsFile();
+      if (f) {
+        e.preventDefault();
+        if (currentPage === 'add' && addTab !== 'bill') { addTab = 'bill'; renderAddStock(); }
+        if (currentPage === 'deduct' && deductTab !== 'bill') { deductTab = 'bill'; renderDeduct(); }
+        runBillAnalysis(f, currentPage === 'deduct' ? 'deduct' : 'add');
+        return;
+      }
+    }
+  }
+});
+
 const _initialHash = (typeof window !== 'undefined' && window.location && window.location.hash) ? window.location.hash.replace(/^#/, '') : '';
 setPage(PAGE_TITLES[_initialHash] ? _initialHash : 'dashboard', true);
 bootApp();
+probeServerAiVision();

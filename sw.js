@@ -1,10 +1,11 @@
 /* StockFlow service worker — network-first with offline cache fallback. */
-const CACHE = 'stockflow-v47';
+const CACHE = 'stockflow-v48';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './core.js',
+  './bill-engine.js',
   './app.js',
   './cloud.js',
   './config.js',

@@ -14,6 +14,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 
 const coreCode = fs.readFileSync(path.join(ROOT, 'core.js'), 'utf8');
+const billEngineCode = fs.readFileSync(path.join(ROOT, 'bill-engine.js'), 'utf8');
 const appCode = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
 
 const storage = new Map();
@@ -67,6 +68,8 @@ sandbox.confirm = sandbox.window.confirm;
 vm.createContext(sandbox);
 vm.runInContext(coreCode, sandbox);
 sandbox.SF = sandbox.window.SF;
+vm.runInContext(billEngineCode, sandbox);
+sandbox.BillEngine = sandbox.window.BillEngine;
 vm.runInContext(appCode, sandbox);
 
 const state = vm.runInContext('state', sandbox);
@@ -262,6 +265,132 @@ const tampered = await sandbox.SF.verifyAuditChain(state.transactions);
 assert.equal(tampered.ok, false, 'Tampering in 75-tx chain MUST be caught!');
 console.log(`[PASS] 8. SHA-256 Tamper-Evident Audit Chain verified across ALL 75 hardware transactions (intact PASS, tamper CAUGHT!)`);
 
+// =========================================================================
+// 9. COMPLEX 2-PAGE TALLY GST PDF (20-ROW HEADER + 2-LINE WRAPPED HEADER +
+//    MIXED FONT HEIGHTS / BASELINE DRIFT + WRAPPED NAMES + PAGE 2 INHERITANCE + HSN FOOTER)
+// =========================================================================
+function pdfItem(str, x, y, h = 10, w = null) {
+  return { str, width: w ?? Math.max(str.length * h * 0.52, 8), height: h, transform: [h, 0, 0, h, x, y] };
+}
+const p1Items = [
+  // 20 rows of Tally seller/buyer/dispatch metadata BEFORE table header (old parser gave up at row 15!)
+  pdfItem('TAX INVOICE', 240, 810, 14),
+  pdfItem('SHARMA INDUSTRIAL HARDWARE PVT LTD', 40, 790, 12),
+  pdfItem('Plot 44, MIDC Industrial Estate, Bhosari, Pune - 411026', 40, 775, 9),
+  pdfItem('GSTIN/UIN: 27AABCS1429B1ZX', 40, 762, 9),
+  pdfItem('State Name: Maharashtra, Code: 27', 40, 750, 9),
+  pdfItem('Invoice No: SIH/26-27/1842', 360, 790, 9),
+  pdfItem('Dated: 31-Dec-2026', 360, 775, 9),
+  pdfItem('Delivery Note: DN-8841', 360, 762, 9),
+  pdfItem('Mode/Terms of Payment: 30 Days Credit', 360, 750, 9),
+  pdfItem('Consignee (Ship to):', 40, 730, 9),
+  pdfItem('APEX CONSTRUCTION & MEP CONTRACTORS', 40, 718, 10),
+  pdfItem('Site 12, Hinjewadi Phase 2, Pune', 40, 706, 9),
+  pdfItem('GSTIN/UIN: 27AADCA9921K1Z8', 40, 694, 9),
+  pdfItem('Buyer (Bill to):', 40, 676, 9),
+  pdfItem('APEX CONSTRUCTION & MEP CONTRACTORS', 40, 664, 10),
+  pdfItem('Head Office, Baner Road, Pune', 40, 652, 9),
+  pdfItem('Buyer Order No: PO-2026-991', 360, 718, 9),
+  pdfItem('Dispatch Doc No: LR-55401', 360, 706, 9),
+  pdfItem('Dispatched through: VRL Logistics', 360, 694, 9),
+  pdfItem('Destination: Pune', 360, 682, 9),
+  // Row 21 & 22: 2-LINE WRAPPED TABLE HEADER!
+  pdfItem('Sr.', 32, 628, 9), pdfItem('Description of', 68, 628, 9), pdfItem('HSN/', 285, 628, 9),
+  pdfItem('Qty', 345, 628, 9), pdfItem('Rate', 395, 628, 9), pdfItem('Taxable', 450, 628, 9),
+  pdfItem('GST', 505, 628, 9), pdfItem('Total', 540, 628, 9),
+  pdfItem('No.', 32, 616, 9), pdfItem('Goods', 68, 616, 9), pdfItem('SAC', 285, 616, 9),
+  pdfItem('(Nos)', 345, 616, 9), pdfItem('(Rs)', 395, 616, 9), pdfItem('Amt', 450, 616, 9),
+  pdfItem('%', 505, 616, 9), pdfItem('Amt', 540, 616, 9),
+  // Item 1: mixed font height + 5pt baseline shift + wrapped 2nd line!
+  pdfItem('1', 34, 592, 9),
+  pdfItem('Bosch GWS 600 Angle Grinder', 68, 594, 11),
+  pdfItem('84672100', 285, 590, 9),
+  pdfItem('4 Nos', 345, 591, 10),
+  pdfItem('2,750.00', 395, 590, 10),
+  pdfItem('11,000.00', 450, 590, 10),
+  pdfItem('18%', 505, 591, 9),
+  pdfItem('12,980.00', 540, 590, 10),
+  pdfItem('100mm 670W Heavy Duty', 68, 577, 9),
+  // Item 2: long name reaching close to HSN column!
+  pdfItem('2', 34, 554, 9),
+  pdfItem('Finolex 1.5 Sq.mm FRLS Wire 90m Coil', 68, 555, 10, 200),
+  pdfItem('85443000', 285, 554, 9),
+  pdfItem('10', 345, 554, 10),
+  pdfItem('1,520.00', 395, 554, 10),
+  pdfItem('15,200.00', 450, 554, 10),
+  pdfItem('18%', 505, 554, 9),
+  pdfItem('17,936.00', 540, 554, 10),
+  // Item 3: 4-digit rate (1250) to verify HSN filter never drops 4-digit prices!
+  pdfItem('3', 34, 530, 9),
+  pdfItem('Astral CPVC Sch80 Pipe 1-inch 3m', 68, 531, 10),
+  pdfItem('39172390', 285, 530, 9),
+  pdfItem('12', 345, 530, 10),
+  pdfItem('540.00', 395, 530, 10),
+  pdfItem('6,480.00', 450, 530, 10),
+  pdfItem('18%', 505, 530, 9),
+  pdfItem('7,646.40', 540, 530, 10),
+];
+
+// Page 2: NO repeated table header! Inherits Page 1 column spans, then has HSN Tax Summary footer!
+const p2Items = [
+  pdfItem('SHARMA INDUSTRIAL HARDWARE PVT LTD — Page 2 of 2', 40, 800, 9),
+  pdfItem('4', 34, 760, 9),
+  pdfItem('SKF Deep Groove Ball Bearing 25x52x15mm', 68, 761, 10, 205),
+  pdfItem('84821011', 285, 760, 9),
+  pdfItem('25', 345, 760, 10),
+  pdfItem('320.00', 395, 760, 10),
+  pdfItem('8,000.00', 450, 760, 10),
+  pdfItem('18%', 505, 760, 9),
+  pdfItem('9,440.00', 540, 760, 10),
+  pdfItem('5', 34, 736, 9),
+  pdfItem('Fluke 117 True-RMS Digital Multimeter', 68, 737, 10, 200),
+  pdfItem('90303100', 285, 736, 9),
+  pdfItem('2', 345, 736, 10),
+  pdfItem('14,800.00', 395, 736, 10),
+  pdfItem('29,600.00', 450, 736, 10),
+  pdfItem('18%', 505, 736, 9),
+  pdfItem('34,928.00', 540, 736, 10),
+  // Footer + HSN Summary MUST stop cleanly!
+  pdfItem('Sub Total', 350, 700, 10), pdfItem('70,280.00', 450, 700, 10), pdfItem('82,930.40', 540, 700, 10),
+  pdfItem('HSN/SAC Summary', 40, 670, 10),
+  pdfItem('84672100', 40, 654, 9), pdfItem('11,000.00', 180, 654, 9), pdfItem('1,980.00', 300, 654, 9),
+  pdfItem('85443000', 40, 640, 9), pdfItem('15,200.00', 180, 640, 9), pdfItem('2,736.00', 300, 640, 9),
+];
+
+const rowsP1 = sandbox.BillEngine.pdfTextContentToRows({ items: p1Items });
+const resP1 = sandbox.BillEngine.extractItemsFromPageRows(rowsP1, null);
+assert.ok(resP1.structure, 'Must detect 2-line Tally table header even after 20 metadata rows!');
+const rowsP2 = sandbox.BillEngine.pdfTextContentToRows({ items: p2Items });
+const resP2 = sandbox.BillEngine.extractItemsFromPageRows(rowsP2, resP1.structure);
+const allTallyItems = [...resP1.items, ...resP2.items];
+
+assert.equal(allTallyItems.length, 5, `Expected 5 Tally multi-page PDF items, got ${JSON.stringify(allTallyItems)}`);
+assert.ok(allTallyItems[0].name.includes('Bosch GWS 600 Angle Grinder') && allTallyItems[0].name.includes('100mm'), `Wrapped line 1 missing: ${allTallyItems[0].name}`);
+assert.deepEqual(Array.from(allTallyItems.map(i => i.qty)), [4, 10, 12, 25, 2], `Wrong Tally PDF qtys: ${JSON.stringify(allTallyItems)}`);
+assert.deepEqual(Array.from(allTallyItems.map(i => i.price)), [2750, 1520, 540, 320, 14800], `Wrong Tally PDF rates: ${JSON.stringify(allTallyItems)}`);
+const tallyMatched = sandbox.matchExistingProducts(allTallyItems);
+assert.deepEqual(
+  Array.from(tallyMatched.map(m => state.products.find(p => p.id === m.productMatch)?.sku)),
+  ['0601388100', 'FRLS1.5SQ90', 'AST-CPVC-SCH80-1', '6205-2RS1', 'FLK-117'],
+  'All 5 Tally PDF items must auto-match to exact real hardware SKUs!'
+);
+console.log('[PASS] 9. Complex 2-Page Tally GST PDF (20-row header, 2-line wrapped header, baseline drift, wrapped names, Page 2 inheritance & HSN footer cutoff): 5/5 EXACT!');
+
+// =========================================================================
+// 10. WHATSAPP / QUICK TEXT ORDER PARSER (CASUAL SINGLE-LINE & MULTI-LINE)
+// =========================================================================
+const waSingle = '5 WD-40 Multi-Use Lubricant Spray 420ml @ 450, 2x Bosch GWS 600 Angle Grinder @ 3650, 10 pcs Finolex 1.5 Sq.mm FRLS Wire 90m Coil';
+const waItems = sandbox.BillEngine.parseQuickTextOrder(waSingle);
+assert.equal(waItems.length, 3, `Expected 3 WhatsApp order items, got ${JSON.stringify(waItems)}`);
+assert.deepEqual(Array.from(waItems.map(i => i.qty)), [5, 2, 10]);
+assert.deepEqual(Array.from(waItems.map(i => i.price)), [450, 3650, 0]);
+const waMatched = sandbox.matchExistingProducts(waItems);
+assert.deepEqual(
+  Array.from(waMatched.map(m => state.products.find(p => p.id === m.productMatch)?.sku)),
+  ['WD40-420ML', '0601388100', 'FRLS1.5SQ90']
+);
+console.log('[PASS] 10. WhatsApp / Quick Text Order Parser (3/3 items parsed with qty & @price and auto-matched to SKUs!)');
+
 console.log('\n====================================================================');
-console.log('ALL 8 MASSIVE REAL-WORLD HARDWARE STRESS SUITES PASSED (0 BREAKAGE)!');
+console.log('ALL 10 MASSIVE REAL-WORLD HARDWARE & PDF STRESS SUITES PASSED (0 BREAKAGE)!');
 console.log('====================================================================');

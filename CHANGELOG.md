@@ -2,6 +2,18 @@
 
 All notable changes to **StockFlow** are documented here.
 
+## [2.1.0] — 2026-12-31 (PWA v48 — Universal Bill Intelligence Engine)
+
+### Added
+- **Dedicated Universal Bill Intelligence Engine (`bill-engine.js`)**:
+  - **Adaptive Bounding-Box Vertical-Overlap Row Clustering**: Eliminates PDF and phone-photo element scrambling caused by mixed font heights, kerning fragments, and slight page tilt.
+  - **Full-Page Span-Based Table Parser**: Scans up to 48 rows (fixes Tally/Busy/Zoho GST PDFs with 20+ seller/buyer metadata rows), merges 2-line wrapped column headers, preserves full horizontal column spans (so long product names never leak into HSN), merges wrapped multi-line descriptions, and cross-verifies `Qty × Rate ≈ Amount` (including 5%/12%/18%/28% GST).
+  - **Independent Multi-Page PDF Processing**: Isolates page coordinates and inherits Page 1's table column spans onto Page 2+ without repeating headers.
+  - **Local Illumination Shadow Removal + Dual-Pass OCR**: Flattens uneven phone camera shadows and yellowed paper (`soft` pass + automatic `binarize` high-contrast Pass 2 retry), plus a 1-click **Re-scan (High Contrast)** button inside the Bill Review modal.
+  - **Native PDF + Handwritten Bill AI Vision**: Upgraded `/api/vision` and browser AI Vision to natively analyze **both Images AND PDFs** (with up to 120 catalog items as context to decipher cursive handwriting & shop abbreviations), plus an inline **Enable AI Vision** bar with **Test & Save Key** right on the Bill Scanner card.
+  - **Paste Text / WhatsApp Orders & `Ctrl+V` Image Paste**: Paste casual orders (`"5 cement bag @ 380, 2x bosch grinder"`) or clipboard bill screenshots directly into Add Stock or Deduct Stock.
+- **Expanded Automated Stress Suite (`10/10` Suites)**: Added Suite 9 (2-page 20-row-header Tally GST PDF with wrapped headers, baseline drift, Page 2 inheritance & HSN footer cutoff) and Suite 10 (WhatsApp/Quick Text Order parsing & catalog matching).
+
 ## [2.0.0] — 2026-12-31 (PWA v47 — Hackathon & Production Edition)
 
 ### Added

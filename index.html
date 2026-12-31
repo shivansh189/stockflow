@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=47">
+  <link rel="stylesheet" href="styles.css?v=48">
 </head>
 <body>
   <div class="app-shell">
@@ -176,7 +176,8 @@
       </div>
       <div class="toolbar" style="margin-bottom:8px">
         <div class="muted" style="font-size:13px" id="bill-summary">No items yet</div>
-        <div class="toolbar-right">
+        <div class="toolbar-right" style="display:flex;gap:6px;flex-wrap:wrap">
+          <button type="button" class="btn btn-sm hidden" id="bill-rescan-hc" data-action="bill-rescan-hc" title="Remove shadows and boost contrast for faded or camera-lit bills">Re-scan (High Contrast)</button>
           <button type="button" class="btn btn-sm" data-action="bill-add-row">＋ Add Row</button>
         </div>
       </div>
@@ -617,8 +618,9 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="config.js?v=2"></script>
   <script src="cloud.js?v=4"></script>
-  <script src="core.js?v=47"></script>
-  <script src="app.js?v=47"></script>
+  <script src="core.js?v=48"></script>
+  <script src="bill-engine.js?v=48"></script>
+  <script src="app.js?v=48"></script>
   <script>
     try {
       if ('serviceWorker' in navigator && location.protocol !== 'file:') {

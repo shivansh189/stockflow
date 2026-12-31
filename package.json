@@ -1,6 +1,6 @@
 {
   "name": "stockflow",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Offline-first Inventory, Smart Bill OCR (Add & Deduct), QR/Barcode Scanner, GST Billing, Khata & Reorder Intelligence PWA",
   "type": "module",
   "private": false,
@@ -29,7 +29,7 @@
   ],
   "scripts": {
     "dev": "npx serve . -l 3000",
-    "lint": "node --check core.js && node --check app.js && node --check cloud.js && node --check sw.js && node --check api/health.js && node --check api/vision.js",
+    "lint": "node --check core.js && node --check bill-engine.js && node --check app.js && node --check cloud.js && node --check sw.js && node --check api/health.js && node --check api/vision.js",
     "test": "npm run lint && node tests/stress-test.mjs",
     "test:stress": "node tests/stress-test.mjs",
     "deploy": "vercel deploy --prod --yes"

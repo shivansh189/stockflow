@@ -1,11 +1,14 @@
-// Vercel Serverless AI Vision Proxy (/api/vision)
-// Keeps GEMINI_API_KEY / OPENAI_API_KEY on the server with input validation,
+// Vercel Serverless AI Vision Proxy (/api/vision) — v48
+// Supports Images (JPG/PNG/WebP — including handwritten bills!) AND PDFs natively via Gemini!
+// Keeps GEMINI_API_KEY / OPENAI_API_KEY safely on the server with validation,
 // per-IP rate limiting, timeout guards, and structured JSON logging.
 
 const RATE_WINDOW_MS = 60_000;
-const RATE_MAX_REQ = 12;
-const MAX_B64_CHARS = 8_000_000; // ~6 MB image payload cap
-const ALLOWED_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/bmp', 'image/gif']);
+const RATE_MAX_REQ = 15;
+const MAX_B64_CHARS = 12_000_000; // ~9 MB payload cap (supports multi-page PDFs & photos)
+const ALLOWED_MIMES = new Set([
+  'image/png', 'image/jpeg', 'image/webp', 'image/bmp', 'image/gif', 'application/pdf',
+]);
 const buckets = new Map();
 
 function checkRateLimit(ip) {
@@ -20,10 +23,11 @@ function checkRateLimit(ip) {
   return { allowed: entry.count <= RATE_MAX_REQ, remaining: Math.max(0, RATE_MAX_REQ - entry.count), resetAt: entry.resetAt };
 }
 
-const PROMPT =
-  'Extract every purchased or sold product line item from this bill. ' +
-  'Do NOT include subtotals, grand totals, GST/tax rows, shipping, discounts, or invoice metadata. ' +
-  'Return ONLY a JSON array of objects with keys: "sku" (string or ""), "name" (string), "qty" (positive number), "price" (unit price number or 0).';
+const BASE_PROMPT =
+  'You are an expert invoice, receipt, and handwritten bill extractor. ' +
+  'Extract EVERY purchased or sold product line item from this document — including cursive handwriting, mixed Hindi/English bills, faded thermal receipts, or complex multi-column GST PDFs. ' +
+  'Do NOT include subtotals, grand totals, CGST/SGST/IGST/tax rows, HSN tax breakdowns, shipping, freight, round-off, discounts, bank details, or invoice headers. ' +
+  'Return ONLY a JSON array of objects with keys: "sku" (string or ""), "name" (string, clean product name), "qty" (positive number), "price" (unit price number or 0).';
 
 export default async function handler(req, res) {
   const started = Date.now();
@@ -43,19 +47,22 @@ export default async function handler(req, res) {
 
   const body = req.body || {};
   const mime = String(body.mime || '').toLowerCase();
-  const imageBase64 = String(body.imageBase64 || '');
+  const fileBase64 = String(body.fileBase64 || body.imageBase64 || '');
   const requestedProvider = String(body.provider || '').toLowerCase();
+  const catalogHint = String(body.catalogHint || '').slice(0, 4000);
 
   if (!ALLOWED_MIMES.has(mime)) {
-    return res.status(400).json({ error: 'Unsupported image MIME type.' });
+    return res.status(400).json({ error: 'Unsupported MIME type. Allowed: PNG, JPG, WebP, PDF.' });
   }
-  if (!imageBase64 || imageBase64.length > MAX_B64_CHARS || !/^[A-Za-z0-9+/=\s]+$/.test(imageBase64)) {
-    return res.status(400).json({ error: 'Invalid or oversized image payload (max 6 MB).' });
+  if (!fileBase64 || fileBase64.length > MAX_B64_CHARS || !/^[A-Za-z0-9+/=\s]+$/.test(fileBase64)) {
+    return res.status(400).json({ error: 'Invalid or oversized file payload (max 9 MB).' });
   }
 
   const geminiKey = process.env.GEMINI_API_KEY || '';
   const openaiKey = process.env.OPENAI_API_KEY || '';
+  // PDFs natively require Gemini (OpenAI chat vision only accepts images)
   const provider =
+    mime === 'application/pdf' ? (geminiKey ? 'gemini' : '') :
     (requestedProvider === 'openai' && openaiKey) ? 'openai' :
     (requestedProvider === 'gemini' && geminiKey) ? 'gemini' :
     geminiKey ? 'gemini' : openaiKey ? 'openai' : '';
@@ -64,8 +71,9 @@ export default async function handler(req, res) {
     return res.status(503).json({ error: 'Server AI Vision key not configured. Falling back to local OCR.' });
   }
 
+  const prompt = catalogHint ? `${BASE_PROMPT}\n${catalogHint}` : BASE_PROMPT;
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 25_000);
+  const timer = setTimeout(() => ctrl.abort(), 35_000);
 
   try {
     let rawText = '';
@@ -78,7 +86,7 @@ export default async function handler(req, res) {
           headers: { 'Content-Type': 'application/json' },
           signal: ctrl.signal,
           body: JSON.stringify({
-            contents: [{ parts: [{ text: PROMPT }, { inline_data: { mime_type: mime, data: imageBase64 } }] }],
+            contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mime, data: fileBase64 } }] }],
             generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
           }),
         }
@@ -96,8 +104,8 @@ export default async function handler(req, res) {
           model,
           temperature: 0.1,
           messages: [
-            { role: 'system', content: PROMPT },
-            { role: 'user', content: [{ type: 'text', text: 'Extract all line items as JSON array.' }, { type: 'image_url', image_url: { url: `data:${mime};base64,${imageBase64}` } }] },
+            { role: 'system', content: prompt },
+            { role: 'user', content: [{ type: 'text', text: 'Extract all product line items as a JSON array.' }, { type: 'image_url', image_url: { url: `data:${mime};base64,${fileBase64}` } }] },
           ],
         }),
       });
@@ -119,10 +127,10 @@ export default async function handler(req, res) {
       }))
       .filter((it) => it.name && it.qty > 0);
 
-    console.log(JSON.stringify({ level: 'info', event: 'vision_ok', provider, items: items.length, ms: Date.now() - started }));
+    console.log(JSON.stringify({ level: 'info', event: 'vision_ok', provider, mime, items: items.length, ms: Date.now() - started }));
     return res.status(200).json({ provider, items, latencyMs: Date.now() - started });
   } catch (err) {
-    console.log(JSON.stringify({ level: 'error', event: 'vision_err', provider, msg: String(err?.message || err), ms: Date.now() - started }));
+    console.log(JSON.stringify({ level: 'error', event: 'vision_err', provider, mime, msg: String(err?.message || err), ms: Date.now() - started }));
     return res.status(502).json({ error: 'Upstream AI Vision unavailable. Falling back to local OCR.' });
   } finally {
     clearTimeout(timer);

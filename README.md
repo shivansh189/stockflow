@@ -28,15 +28,13 @@
 - **Bulk Action Bar**: Multi-select rows for `+5 Qty`, `Set Category`, **Offline Printable Code-39 Barcode Labels**, `Export Selected CSV`, or `Delete`.
 - Full **CSV & Excel (`.xlsx`) Export** + downloadable CSV template.
 
-### 2. Dual-Mode Universal Bill Scanner (Add Stock & Deduct Stock)
+### 2. Dual-Mode Universal Bill Scanner (Add Stock & Deduct Stock — `bill-engine.js`)
 - **Add Stock (Bill In)** & **Deduct Stock (Bill Out)** both support uploading:
-  - Printed **Indian GST Tax Invoices** (4/8-digit HSN codes, CGST/SGST/IGST, subtotals, HSN tax summaries & bank footers cleanly ignored).
-  - **Thermal / Retail Receipts** (`2 x Item`, `3 pcs Item`, 2-line `4 bottle @ 680.00`, store headers `#4109` ignored).
-  - **Headerless Wholesale Stock / Price Sheets** (2D X/Y column discovery).
-  - **Digital & Scanned PDFs** (`pdf.js` text layer + automatic OCR page rendering fallback).
-  - **Excel (`.xlsx` / `.xls`) & CSV** spreadsheets (handles title banner rows, blank rows, `"10 NOS"`, and `₹` Indian commas).
-- **Bill Thumbnail Preview + Editable Review Modal**: Matches existing SKUs/barcodes/names (including fuzzy OCR typo matching), previews live **`Before → After`** balances, blocks accidental negative stock on Deduct, and guards against double-clicks with idempotency keys.
-- **Optional AI Vision Boost**: Works 100% free offline via Tesseract.js, or enable the server-side **`/api/vision`** proxy (keeps `GEMINI_API_KEY` / `OPENAI_API_KEY` safely in Vercel Env Vars with rate limiting & payload validation).
+  - **Multi-Page Digital & Scanned PDFs** (Tally / Busy / Zoho / Marg GST invoices with 20+ header rows, 2-line wrapped column headers, wrapped descriptions, Page 2 header inheritance, and HSN tax summary cutoff — zero element scrambling!).
+  - **Shadowed Phone Photos & Thermal Receipts** (automatic local illumination shadow removal + dual-pass High-Contrast OCR + 1-click **Re-scan High Contrast**).
+  - **Handwritten Bills** (via catalog-aware Multimodal AI Vision — supports both Images & PDFs natively via free Gemini 2.5 Flash or OpenAI, configurable in 10 seconds directly on the scanner or server-wide via `/api/vision`).
+  - **Excel (`.xlsx` / `.xls`), CSV, WhatsApp / Quick Text Orders, and `Ctrl+V` Clipboard Screenshots**.
+- **Bill Thumbnail Preview + Editable Review Modal**: Shows the active extraction engine pill, matches existing SKUs/barcodes/names (including fuzzy OCR typo matching), previews live **`Before → After`** balances, blocks accidental negative stock on Deduct, and guards against double-clicks with idempotency keys.
 
 ### 3. Universal QR & Barcode Scanner
 - Works via live camera (`BarcodeDetector` + `jsQR` fallback), **QR/Barcode Photo Upload** (works on any laptop without a webcam), or manual entry.
@@ -73,6 +71,7 @@ stockflow/
 ├── index.html                   # Adaptive desktop sidebar + mobile PWA shell & modals
 ├── styles.css                   # Swiss-precision Light & Dark theme design system
 ├── core.js                      # Security validation, SHA-256 audit chain, locales, circuit breaker, backups
+├── bill-engine.js               # Universal Bill Engine: 2D overlap clustering, multi-page PDF spans, shadow removal & AI Vision
 ├── app.js                       # Inventory, OCR/PDF/Excel parser, QR scanner, GST billing, khata & charts
 ├── cloud.js                     # Optional Supabase Auth & real-time multi-device sync
 ├── config.js                    # Default cloud sync config
